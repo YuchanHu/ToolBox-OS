@@ -1,3 +1,4 @@
+#include <system/round_ui.h>
 #include "connection_ui.h"
 #include <hal/hal.h>
 #include <system/touch_input.h>
@@ -12,8 +13,8 @@ namespace {
 using sony::CaptureAction;
 using sony::Parameter;
 using sony::Recording;
-constexpr uint32_t card = 0x181d25, control = 0x202631, muted = 0x98a4b7;
-constexpr uint32_t blue = 0x9dc6ff, ink = 0x081627, green = 0x62d9a1, red = 0xfa6268;
+constexpr uint32_t card = 0x202020, control = 0x282828, muted = 0xb8b8b8;
+constexpr uint32_t blue = 0x9dc6ff, ink = 0x101010, green = 0x62d9a1, red = 0xfa6268;
 constexpr int wheelHeight = 196, wheelStep = 66;
 void ring(lv_obj_t* root, uint32_t color, int width) {
     auto* circle = ui::panel(root, 8, 8, 450, 450, 0, LV_RADIUS_CIRCLE);
@@ -34,7 +35,7 @@ std::string CameraConnectPage::captureValue(Parameter id) const {
 }
 void CameraConnectPage::drawCameraStatus(int y) {
     auto* row = ui::row(root_, 0, y, 466, 32, 8);
-    clock_ = ui::row_text(row, "", &toolbox_misans_20, 0x9daebd);
+    clock_ = ui::row_text(row, "", &toolbox_misans_20, 0xb8b8b8);
     watchBattery_ = ui::battery(row, 0xbdcbd8);
     watchPercent_ = ui::row_text(row, "", &toolbox_misans_20, 0xcbd6e0);
     clockReadAt_ = GetHAL().millis() - 1000;
@@ -69,20 +70,20 @@ void CameraConnectPage::drawCapture() {
     const auto& capture = state_.capture;
     const bool ready = capture.recording == Recording::Idle;
     ring(root_, ready ? (movie ? green : blue) : muted, 3);
-    title(movie ? "录像" : "拍照");
+    title(movie ? "录像" : "拍照", true);
     auto mode = captureValue(Parameter::Mode);
     if (!mode.empty()) mode = "机身 " + mode;
     auto status = ready ? (movie ? join("就绪", mode) : mode) : "录像状态未知";
-    if (!status.empty()) label(status.c_str(), 89, 88, 288, 32, &toolbox_misans_20, ready ? green : muted);
+    if (!status.empty()) label(status.c_str(), 89, 79, 288, 32, &toolbox_misans_20, ready ? green : muted);
     const Parameter ids[] = {Parameter::Shutter, Parameter::Aperture, Parameter::Iso};
     for (int i = 0; i < 3; ++i) {
         auto* property = capture.find(ids[i]);
         auto* box = property && property->options() && !capture.locked()
-            ? button("", 70 + i * 109, 135, 106, 84, EditBase + uint16_t(ids[i]), control, &toolbox_misans_20)
-            : ui::panel(root_, 70 + i * 109, 135, 106, 84, control, 24);
-        label(sony::parameterName(ids[i]), 0, 13, 106, 25, &toolbox_misans_20, muted, false, box);
+            ? button("", 37 + i * 134, 127, 124, 94, EditBase + uint16_t(ids[i]), control, &toolbox_misans_20)
+            : ui::panel(root_, 37 + i * 134, 127, 124, 94, control, 32);
+        label(sony::parameterName(ids[i]), 0, 15, 124, 25, &toolbox_misans_20, muted, false, box);
         auto value = captureValue(ids[i]);
-        label(value.empty() ? "-" : value.c_str(), 3, 37, 100, 35, &toolbox_misans_26, 0xf3f6fc, false, box);
+        label(value.empty() ? "-" : value.c_str(), 3, 44, 118, 35, &toolbox_misans_26, 0xffffff, false, box);
     }
     auto detail = movie ? join(captureValue(Parameter::MovieFormat), captureValue(Parameter::MovieRate))
                         : join(captureValue(Parameter::Focus), captureValue(Parameter::PhotoFormat));
@@ -104,9 +105,7 @@ void CameraConnectPage::drawParameters() {
     const bool movie = parameterBack_ == Page::Movie;
     title(movie ? "录像参数" : "拍照参数", true);
     if (!captureNotice_.empty()) label(captureNotice_.c_str(), 111, 88, 244, 30, &toolbox_misans_20, muted);
-    parameterList_ = ui::menu_list(root_, 138, 232);
-    lv_obj_set_scrollbar_mode(parameterList_, LV_SCROLLBAR_MODE_AUTO);
-    ui::cache_scroll_rows(parameterList_);
+    parameterList_ = round_ui::list(root_, captureNotice_.empty() ? 102 : 120);
     int y = 0;
     for (size_t i = 0; i < sony::parameterSpecCount; ++i) {
         const auto& spec = sony::parameterSpecs[i];
@@ -122,7 +121,6 @@ void CameraConnectPage::drawParameters() {
     if (!y) label("暂无可读参数", 78, 176, 310, 66, &toolbox_misans_26, muted);
     lv_obj_update_layout(parameterList_);
     if (parameterScroll_) lv_obj_scroll_to_y(parameterList_, parameterScroll_, LV_ANIM_OFF);
-    bottom("返回", Back);
 }
 void CameraConnectPage::wheelTouch(lv_event_t* event) {
     auto& page = *static_cast<CameraConnectPage*>(lv_event_get_user_data(event));
@@ -284,7 +282,7 @@ void CameraConnectPage::drawRecording() {
         label(capture.pending == CaptureAction::Start ? "正在确认录像" : "录像状态未知",
               87, 62, 292, 48, &toolbox_misans_26, muted);
     }
-    timer_ = label("--:--:--", 52, 155, 362, 98, &toolbox_misans_65, active ? 0xf3f6fc : muted);
+    timer_ = label("--:--:--", 52, 155, 362, 98, &toolbox_misans_65, active ? 0xffffff : muted);
     if (active) {
         label(capture.localStart ? "本机估算" : "从检测到录像时计时", 92, 247, 282, 31, &toolbox_misans_20, muted);
         auto detail = join(captureValue(Parameter::MovieFormat), captureValue(Parameter::MovieRate));

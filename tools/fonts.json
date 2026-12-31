@@ -4,6 +4,71 @@
   "static_symbols": "·：，。％°？‹›−~晴多云阴少阵雷雨夹雪冻冰雹暴大中小毛雾霾沙尘扬浮强热带极特",
   "fonts": [
     {
+      "name": "toolbox_misans_semibold_23",
+      "source": "MiSans-Semibold.ttf",
+      "size": 23,
+      "coverage": "static-cn",
+      "bpp": 4,
+      "fallback": "toolbox_misans_20",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_semibold_23.c",
+      "use": "圆屏列表标题"
+    },
+    {
+      "name": "toolbox_misans_16",
+      "extra_symbols": "×",
+      "source": "MiSans-Regular.ttf",
+      "size": 16,
+      "coverage": "static-cn",
+      "bpp": 4,
+      "fallback": "toolbox_misans_20",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_16.c",
+      "use": "圆屏标题和列表副标题"
+    },
+    {
+      "name": "toolbox_misans_lighting_16",
+      "source": "MiSans-Regular.ttf",
+      "size": 16,
+      "bpp": 4,
+      "coverage": "static-cn",
+      "source_directories": ["main/apps/app_lighting", "main/system/lighting"],
+      "fallback": "toolbox_misans_20",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_lighting_16.c"
+    },
+    {
+      "name": "toolbox_misans_lighting_22",
+      "source": "MiSans-Semibold.ttf",
+      "size": 22,
+      "bpp": 4,
+      "coverage": "static-cn",
+      "source_directories": ["main/apps/app_lighting", "main/system/lighting"],
+      "fallback": "toolbox_misans_20",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_lighting_22.c"
+    },
+    {
+      "name": "toolbox_misans_lighting_41",
+      "source": "MiSans-Semibold.ttf",
+      "size": 41,
+      "bpp": 4,
+      "coverage": "symbols",
+      "symbols": "0123456789.-",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_lighting_41.c"
+    },
+    {
+      "name": "toolbox_misans_lighting_45",
+      "source": "MiSans-Semibold.ttf",
+      "size": 45,
+      "bpp": 4,
+      "coverage": "symbols",
+      "symbols": "0123456789.-",
+      "compression": "lv_font_conv",
+      "output": "main/assets/fonts/toolbox_misans_lighting_45.c"
+    },
+    {
       "name": "toolbox_misans_lighting_20",
       "source": "MiSans-Regular.ttf",
       "size": 20,

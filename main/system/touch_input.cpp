@@ -6,8 +6,11 @@ namespace toolbox {
 namespace {
 std::atomic_bool input_blocked{false};
 bool wait_for_release = false;
+uint32_t sample_tick = 0, previous_tick = 0;
 }
 
+uint32_t touch_sample_tick() { return sample_tick; }
+uint32_t previous_touch_tick() { return previous_tick; }
 bool touch_input_blocked() { return input_blocked.load(); }
 
 void set_touch_input_blocked(lv_indev_t* input, bool blocked)
@@ -20,6 +23,8 @@ void set_touch_input_blocked(lv_indev_t* input, bool blocked)
 void route_touch_sample(lv_indev_t* input, lv_indev_data_t* data,
                         const TouchSample& sample, bool more)
 {
+    previous_tick = sample_tick;
+    sample_tick = sample.tick;
     data->continue_reading = more;
     data->point = {sample.x, sample.y};
     if (touch_input_blocked() || wait_for_release) {

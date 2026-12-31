@@ -94,6 +94,11 @@ bool AppLevel::key_action(AppKey key, int64_t now) {
 }
 
 bool AppLevel::act(const ExtensionEvent& event, int64_t) {
+    if (event.action == A::Edit && (event.value == 4 || event.value == 5)) {
+        if (!key_action(event.value == 4 ? AppKey::HoldA : AppKey::HoldB, 0)) return false;
+        state_.page = P::Main;
+        return true;
+    }
     if (event.action == A::Settings) {
         state_.page = P::Settings;
         return true;

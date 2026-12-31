@@ -3,13 +3,13 @@
 #include <string>
 #include <hal/hal.h>
 #include <apps/common/audio/audio.h>
-#include <system/ui.h>
+#include <system/round_ui.h>
 #include <system/shell.h>
 
 namespace toolbox {
 namespace {
-constexpr uint32_t card = 0x181d25, control = 0x202631, muted = 0x98a4b7;
-constexpr uint32_t blue = 0x9dc6ff, ink = 0x081627, green = 0x62d9a1;
+constexpr uint32_t card = 0x202020, control = 0x282828, muted = 0xb8b8b8;
+constexpr uint32_t blue = 0x9dc6ff, ink = 0x101010, green = 0x62d9a1;
 constexpr size_t fieldLimits[] = {64, 128, 256};
 constexpr const char* fields[] = {"Wi-Fi 密码", "SSH 用户名", "SSH 密码"};
 }
@@ -39,7 +39,7 @@ lv_obj_t* CameraConnectPage::button(const char* value, int x, int y, int w, int 
                                    uint32_t background, const lv_font_t* font, int radius,
                                    uint32_t color, lv_obj_t* parent) {
     auto* box = ui::button(parent ? parent : root_, value, x, y, w, h, [](lv_event_t*) {}, background, font);
-    lv_obj_set_style_radius(box, radius, LV_PART_MAIN);
+    round_ui::pill(box, radius == 24 ? LV_RADIUS_CIRCLE : radius);
     auto* caption = lv_obj_get_child(box, 0);
     lv_obj_set_width(caption, w - 12);
     lv_label_set_long_mode(caption, LV_LABEL_LONG_MODE_DOTS);
@@ -61,29 +61,53 @@ void CameraConnectPage::onClick(lv_event_t* event) {
     page->pending_ = command;
 }
 void CameraConnectPage::title(const char* name, bool back) {
-    label(name, 81, 40, 304, 43, &toolbox_misans_26);
+    lv_point_t size{};
+    lv_text_get_size(&size, name, &toolbox_misans_26, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const bool compact = back && size.x > 132;
+    auto* text = label(name, compact ? 172 : back ? 167 : 81, 38, compact ? 185 : back ? 132 : 304, 43,
+                       compact ? &toolbox_misans_20 : &toolbox_misans_26);
+    if (compact) lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     if (back) {
-        auto* target = cornerButton(cornerLeft, Back);
-        ui::icon(target, &toolbox_icon_back_28, (cornerSize - 28) / 2, (cornerSize - 28) / 2);
+        bind_command(round_ui::back_button(root_), Back);
     }
 }
-// Every page shares one round back control below the title; media mirrors it for the album grid.
-lv_obj_t* CameraConnectPage::cornerButton(int x, int command, lv_obj_t* parent, int parentY) {
-    auto* box = button("", x, cornerTop - parentY, cornerSize, cornerSize, command, card, &toolbox_misans_20,
-                       LV_RADIUS_CIRCLE, 0xf3f6fc, parent);
+// Every page shares a round back control alongside the title; media mirrors it for the album grid.
+lv_obj_t* CameraConnectPage::cornerButton(int x, int command) {
+    auto* box = button("", x, cornerTop, cornerSize, cornerSize, command, card, &toolbox_misans_20,
+                       LV_RADIUS_CIRCLE, 0xffffff);
+    lv_obj_add_flag(box, round_ui::header_control);
     lv_obj_set_ext_click_area(box, 4);
     return box;
 }
 lv_obj_t* CameraConnectPage::menu(lv_obj_t* list, const char* caption, int y, int command, const char* value) {
-    auto* row = ui::menu_row(list, caption, 0, y, value).object;
+    auto* row = round_ui::row(list, y/ui::menu_pitch, caption);
+    if (value) {
+        auto* out = round_ui::value(row, value, 148);
+        lv_obj_set_style_text_color(out, lv_color_hex(blue), 0);
+    } else {
+        lv_obj_set_width(lv_obj_get_child(row, 0), lv_pct(82));
+    }
     if (command == None) lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
     else bind_command(row, command);
     return row;
 }
 void CameraConnectPage::tile(const char* name, const lv_image_dsc_t* glyph, int y, int h, int command) {
-    auto* box = button(name, 70, y, 326, h, command, card, &toolbox_misans_26);
-    lv_obj_align(lv_obj_get_child(box, 0), LV_ALIGN_CENTER, 0, 19);
-    ui::icon(box, glyph, (326 - glyph->header.w) / 2, 12, 0xf3f6fc);
+    const bool first = command == Wifi || command == Phone;
+    const auto color = first ? round_ui::blue : round_ui::teal;
+    const char* detail = command == Wifi ? "拍摄 · 参数 · 图库" : command == Ble ? "拍照 · 录像" :
+                         command == Phone ? "通过手机浏览器配置" : "扫描相机热点";
+    auto* box = button(name, 29, y, 408, h, command, card, &toolbox_misans_26, LV_RADIUS_CIRCLE);
+    auto* caption = lv_obj_get_child(box, 0);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_width(caption, 245);
+    lv_obj_align(caption, LV_ALIGN_LEFT_MID, 92, -15);
+    auto* sub = ui::text(box, detail, 0, 0, 245, &toolbox_misans_20, muted);
+    lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(sub, LV_ALIGN_LEFT_MID, 92, 17);
+    auto* dot = ui::panel(box, 22, (h-52)/2, 52, 52, color, 26);
+    lv_obj_set_style_bg_opa(dot, 45, 0);
+    lv_obj_center(ui::icon(dot, glyph, 0, 0, color));
+    lv_obj_align(ui::icon(box, &toolbox_icon_right_28, 0, 0, muted), LV_ALIGN_RIGHT_MID, -22, 0);
 }
 void CameraConnectPage::bottom(const char* name, int command) {
     button(name, 143, 381, 180, 49, command, 0, &toolbox_misans_20, 24, muted);
@@ -130,19 +154,22 @@ void CameraConnectPage::redraw() {
     shownSeconds_ = UINT32_MAX;
     switch (page_) {
     case Page::Entry:
-        title("连接相机");
-        tile("Wi-Fi 高级控制", &toolbox_icon_wifi_28, 138, 90, Wifi);
-        tile("蓝牙遥控", &toolbox_icon_ble_28, 240, 90, Ble);
-        bottom("反馈设置", Settings);
+        title("相机遥控", true);
+        label("Sony", 173, 75, 120, 30, &toolbox_misans_20, muted);
+        tile("Wi-Fi 高级控制", &toolbox_icon_wifi_28, 126, 105, Wifi);
+        tile("蓝牙遥控", &toolbox_icon_ble_28, 243, 105, Ble);
+        {
+            auto* settings = cornerButton(cornerRight, Settings);
+            ui::icon(settings, &toolbox_icon_settings_28, 13, 13, 0xffffff);
+        }
         break;
     case Page::Pair:
         title("Wi-Fi 配网", true);
-        tile("手机辅助", &toolbox_icon_phone_28, 142, 92, Phone);
-        tile("本机键盘", &toolbox_icon_wifi_28, 246, 92, Scan);
-        bottom("返回", Back);
+        tile("手机辅助", &toolbox_icon_phone_28, 126, 105, Phone);
+        tile("本机键盘", &toolbox_icon_wifi_28, 243, 105, Scan);
         break;
     case Page::Phone:
-        title("手机辅助配网");
+        title("手机辅助配网", true);
         ui::icon(root_, &toolbox_icon_phone_28, 219, 111, blue);
         label(state_.ap.c_str(), 62, 154, 342, 44, &toolbox_misans_24);
         {
@@ -152,7 +179,6 @@ void CameraConnectPage::redraw() {
             label(url.c_str(), 75, 246, 316, 47, &toolbox_misans_32);
         }
         label("在手机浏览器填写凭据", 76, 299, 314, 40, &toolbox_misans_20, muted);
-        bottom("返回", Back);
         break;
     case Page::Scan: {
         title("选择相机", true);
@@ -162,8 +188,8 @@ void CameraConnectPage::redraw() {
             label("未找到相机热点", 74, 168, 318, 51, &toolbox_misans_26);
             label("请打开机身 Wi-Fi Direct 信息页", 69, 236, 328, 54, &toolbox_misans_20, muted, true);
         } else {
-            auto* list = ui::menu_list(root_, 140, 198);
-            ui::cache_scroll_rows(list);
+            auto* list = round_ui::list(root_, 108);
+            lv_obj_set_height(list, 260);
             for (size_t i = 0; i < state_.cameras.size(); ++i) {
                 auto* item = menu(list, state_.cameras[i].c_str(), int(i) * ui::menu_pitch, PickBase + int(i));
                 if (i == 0) {
@@ -179,14 +205,13 @@ void CameraConnectPage::redraw() {
         drawKeyboard();
         break;
     case Page::Waiting:
-        title("正在连接");
+        title("正在连接", true);
         ui::icon(root_, &toolbox_icon_wifi_78, 194, 157, blue);
         label(state_.ssid.c_str(), 68, 244, 330, 46, &toolbox_misans_24);
         label(state_.message.c_str(), 72, 296, 322, 43, &toolbox_misans_20, muted);
-        bottom("取消", Back);
         break;
     case Page::Fingerprint: {
-        title("核对相机指纹");
+        title("核对相机指纹", !recordingLocked());
         auto* lock = ui::panel(root_, 216, 123, 34, 27, blue, 5);
         auto* loop = ui::panel(root_, 221, 110, 24, 23, 0, 9);
         lv_obj_set_style_border_color(loop, lv_color_hex(blue), 0);
@@ -196,7 +221,7 @@ void CameraConnectPage::redraw() {
         ui::panel(root_, 75, 207, 316, 81, card, 20);
         std::string hash = state_.fingerprint.substr(7);
         if (hash.size() > 22) hash.insert(22, 1, '\n');
-        label(hash.c_str(), 83, 207, 300, 81, &toolbox_misans_18, 0xf3f6fc, true);
+        label(hash.c_str(), 83, 207, 300, 81, &toolbox_misans_18, 0xffffff, true);
         label(state_.fingerprintChanged ? "指纹已变化，请与相机核对" : "与相机显示的指纹核对",
               75, 292, 316, 43, &toolbox_misans_20, state_.fingerprintChanged ? blue : muted);
         if (recordingLocked()) label("KEYB 确认指纹", 114, 348, 238, 57, &toolbox_misans_26, blue);
@@ -207,7 +232,7 @@ void CameraConnectPage::redraw() {
         break;
     }
     case Page::Console:
-        title(state_.model.c_str());
+        title(state_.model.c_str(), true);
         ui::panel(root_, 138, 102, 10, 10, green, 5);
         label("Wi-Fi 已连接", 154, 90, 155, 34, &toolbox_misans_20, muted);
         drawConsoleTiles();
@@ -245,7 +270,6 @@ void CameraConnectPage::redraw() {
         label(state_.message.c_str(), 67, 145, 332, 88, &toolbox_misans_26, muted, true);
         button("重新配置", confirmLeft, 257, confirmWidth, confirmHeight, Reconfigure, control, &toolbox_misans_26);
         button("重试", confirmRight, 257, confirmWidth, confirmHeight, Retry, blue, &toolbox_misans_26, 24, ink);
-        bottom("返回", Back);
         break;
     case Page::Photo: case Page::Movie: drawCapture(); break;
     case Page::Parameters: drawParameters(); break;
@@ -276,20 +300,22 @@ void CameraConnectPage::drawConsoleTiles() {
         const int x = count % 2 && i == count - 1 ? 155 : 72 + i % 2 * 166;
         const int y = top + i / 2 * 114;
         const auto& entry = entries[i];
-        auto* box = button(entry.caption, x, y, tileWidth, tileHeight, entry.command, card, &toolbox_misans_26);
+        auto* box = button(entry.caption, x, y, tileWidth, tileHeight, entry.command, card, &toolbox_misans_26, 40);
         lv_obj_align(lv_obj_get_child(box, 0), LV_ALIGN_CENTER, 0, 17);
-        ui::icon(box, entry.icon, (tileWidth - entry.icon->header.w) / 2, iconTop);
+        ui::icon(box, entry.icon, (tileWidth - entry.icon->header.w) / 2, iconTop,
+                 entry.command == ShootPage ? blue : entry.command == MoviePage ? green :
+                 entry.command == RemotePage ? round_ui::amber : round_ui::purple);
     }
 }
 void CameraConnectPage::drawKeyboard() {
-    title(fields[field_]);
+    title(fields[field_], true);
     ui::panel(root_, 70, 89, 326, 48, card, 18);
     input_ = label("", 88, 89, 290, 48, &toolbox_misans_24);
     constexpr std::array<const char*, 4> modes{"abc","ABC","123","符号"};
     for (unsigned i = 0; i < modes.size(); ++i) {
         bool selected = unsigned(keypad_.mode()) == i;
         button(modes[i], 74 + int(i) * 80, 144, 74, 39, ModeBase + i, selected ? blue : control,
-               &toolbox_misans_20, 12, selected ? ink : 0xf3f6fc);
+               &toolbox_misans_20, 12, selected ? ink : 0xffffff);
     }
     for (unsigned i = 0; i < 9; ++i) {
         auto key = keypad_.key(i);

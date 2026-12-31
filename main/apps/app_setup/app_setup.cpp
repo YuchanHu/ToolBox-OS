@@ -12,7 +12,12 @@ void AppSetup::onOpen()
 }
 void AppSetup::onRunning()
 {
-    if (done_ || _key_manager->update() == input::KeyEvent::GoHome) close();
+    const auto key = _key_manager->update();
+    if (done_ || key == input::KeyEvent::GoHome) close();
+    else if (key == input::KeyEvent::GoPrevious || key == input::KeyEvent::GoNext) {
+        LvglLockGuard lock;
+        toolbox::shell_scroll_settings(key == input::KeyEvent::GoNext ? 1 : -1);
+    }
 }
 void AppSetup::onClose()
 {

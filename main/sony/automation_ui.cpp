@@ -1,3 +1,4 @@
+#include <system/round_ui.h>
 #include "connection_ui.h"
 #include <system/ui.h>
 #include <algorithm>
@@ -7,8 +8,8 @@ namespace {
 using sony::AutoAction;
 using sony::AutoResult;
 using sony::AutomationState;
-constexpr uint32_t card = 0x181d25, control = 0x202631, muted = 0x98a4b7;
-constexpr uint32_t blue = 0x9dc6ff, ink = 0x081627;
+constexpr uint32_t card = 0x202020, control = 0x282828, muted = 0xb8b8b8;
+constexpr uint32_t blue = 0x9dc6ff, ink = 0x101010;
 const char* failure(int error) {
     if (error == 0x2019) return "相机忙，操作停止";
     if (error == sony::PresetStorage) return "预设保存失败";
@@ -37,7 +38,6 @@ void CameraConnectPage::drawAutomation() {
             y += 80;
         }
         if (offersPreset()) button("参数预设", 70, y, 326, 68, PresetPage, card, &toolbox_misans_26);
-        bottom("返回", Back);
     } else if (page_ == Page::Interval) {
         title("间隔拍摄", true);
         label("拍摄间隔", 100, 110, 266, 36, &toolbox_misans_20, muted);
@@ -49,14 +49,14 @@ void CameraConnectPage::drawAutomation() {
         intervalSteps_[0] = step(82, 151, ShorterInterval, false);
         intervalSteps_[1] = step(320, 151, LongerInterval, true);
         auto* seconds = ui::row(root_, 151, 147, 164, 65, 6);
-        intervalSeconds_ = ui::row_text(seconds, "", &toolbox_misans_semibold_36, 0xf3f6fc);
-        ui::row_text(seconds, "秒", &toolbox_misans_20, 0xf3f6fc);
+        intervalSeconds_ = ui::row_text(seconds, "", &toolbox_misans_semibold_36, 0xffffff);
+        ui::row_text(seconds, "秒", &toolbox_misans_20, 0xffffff);
         label("拍摄张数", 100, 222, 266, 36, &toolbox_misans_20, muted);
         intervalSteps_[2] = step(82, 261, FewerShots, false);
         intervalSteps_[3] = step(320, 261, MoreShots, true);
         auto* shots = ui::row(root_, 151, 257, 164, 65, 6);
-        intervalShots_ = ui::row_text(shots, "", &toolbox_misans_semibold_36, 0xf3f6fc);
-        ui::row_text(shots, "张", &toolbox_misans_20, 0xf3f6fc);
+        intervalShots_ = ui::row_text(shots, "", &toolbox_misans_semibold_36, 0xffffff);
+        ui::row_text(shots, "张", &toolbox_misans_20, 0xffffff);
         intervalCount_ = label("", 85, 325, 296, 39, &toolbox_misans_20, blue);
         intervalHint_ = label("", 88, 366, 290, 39, &toolbox_misans_20, muted);
         updateInterval();
@@ -77,13 +77,13 @@ void CameraConnectPage::drawAutomation() {
                               "预设已保存" : state.result == AutoResult::Failed ? failure(state.error) : "";
             label(hint, 88, 320, 290, 42, &toolbox_misans_20, muted);
         }
-        bottom("返回", Back);
     } else if (reviewedPreset_) {
-        title("应用预设？");
+        title("应用预设？", true);
         const auto& preset = *reviewedPreset_;
         const auto mode = "机身模式 " + sony::parameterText(sony::Parameter::Mode, preset.mode);
         label(mode.c_str(), 88, 88, 290, 32, &toolbox_misans_20, muted);
-        auto* list = ui::menu_list(root_, 128, 156);
+        auto* list = round_ui::list(root_, 112);
+        lv_obj_set_height(list, 176);
         for (unsigned i = 0; i < preset.count; ++i) {
             const auto& entry = preset.entries[i];
             const auto value = sony::parameterText(entry.id, entry.value);
@@ -99,9 +99,9 @@ void CameraConnectPage::drawAutomation() {
             else if (state.result == AutoResult::Failed) hint = failure(state.error);
         }
         label(hint.c_str(), 78, 294, 310, 40, &toolbox_misans_20, muted);
-        button(state.active() ? "停止" : state.action == AutoAction::ApplyPreset &&
-               state.result == AutoResult::Done ? "返回" : "取消",
-               confirmLeft, confirmTop, confirmWidth, confirmHeight, Back, control, &toolbox_misans_26);
+        if (state.active() || state.action != AutoAction::ApplyPreset || state.result != AutoResult::Done)
+            button(state.active() ? "停止" : "取消", confirmLeft, confirmTop, confirmWidth, confirmHeight,
+                   Back, control, &toolbox_misans_26);
         if (!state.active() && matches)
             button("应用", confirmRight, confirmTop, confirmWidth, confirmHeight, ApplyPreset, blue, &toolbox_misans_26, 24, ink);
     }

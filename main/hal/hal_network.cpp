@@ -205,7 +205,7 @@ public:
         }
     }
 
-    bool acquire_camera()
+    bool acquire_exclusive_wifi(const char* owner)
     {
         std::lock_guard<std::recursive_mutex> transition(_transition);
         if (!ensure_initialized()) return false;
@@ -217,11 +217,11 @@ public:
             _restart_station_requested = false;
         }
         stop_wifi_owner();
-        set_off_status("Camera Wi-Fi");
+        set_off_status(owner);
         return true;
     }
 
-    void release_camera()
+    void release_exclusive_wifi()
     {
         std::lock_guard<std::recursive_mutex> transition(_transition);
         bool enabled, config;
@@ -506,5 +506,5 @@ void Hal::wifi_exit_badge_ap()
 
 void Hal::startWifiProvisioning() { get_network_controller().enter_config(); }
 void Hal::stopWifiProvisioning() { get_network_controller().exit_config(); }
-bool Hal::acquireCameraWifi() { return get_network_controller().acquire_camera(); }
-void Hal::releaseCameraWifi() { get_network_controller().release_camera(); }
+bool Hal::acquireCameraWifi() { return get_network_controller().acquire_exclusive_wifi("Camera Wi-Fi"); }
+void Hal::releaseCameraWifi() { get_network_controller().release_exclusive_wifi(); }

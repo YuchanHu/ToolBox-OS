@@ -11,6 +11,5 @@
 #include "app_lighting/app_lighting.h"
 #include <apps/app_counter/app_counter.h>
 #include <apps/app_timers/app_timers.h>
-#include <apps/app_focus/app_focus.h>
 #include <apps/app_level/app_level.h>
 #include <apps/app_weather/app_weather.h>

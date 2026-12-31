@@ -6,7 +6,6 @@ file(GLOB_RECURSE MY_SRCS ${track_source_changes}
     "apps/app_lighting/*.cpp"
     "apps/app_counter/*.cpp"
     "apps/app_timers/*.cpp"
-    "apps/app_focus/*.cpp"
     "apps/app_level/*.cpp"
     "apps/app_weather/*.cpp"
     "apps/common/countdown/*.cpp"
@@ -49,6 +48,14 @@ idf_component_register(
     EMBED_TXTFILES
         "hal/utils/config_ap/assets/badge_config_ap.html"
 )
+
+if(TOOLBOX_LIGHTING_PROBE)
+    set_property(SOURCE main.cpp hal/hal_display.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOOLBOX_LIGHTING_PROBE=1)
+endif()
+
+if(TOOLBOX_LIST_PROBE)
+    set_property(SOURCE main.cpp hal/hal_display.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOOLBOX_LIST_PROBE=1)
+endif()
 
 if(TOOLBOX_SONY_PROBE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE TOOLBOX_SONY_PROBE=1)

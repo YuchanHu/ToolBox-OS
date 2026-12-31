@@ -21,6 +21,9 @@ inline std::tm* toolbox_preview_localtime(const std::time_t* time, std::tm* resu
 #define localtime_r toolbox_preview_localtime
 struct Hal {
     void buttonFeedback(bool, bool = true) { vibrate(20, 60); }
+    struct ButtonConfig { bool sfxEnabled; };
+    inline static ButtonConfig button_config{true};
+    const ButtonConfig& getButtonConfig() { return button_config; }
     enum class WifiMode { Off, Connecting, Connected, ConfigAp, Error };
     struct WifiStatus {
         bool enabled = true, connected = true, configMode = false;

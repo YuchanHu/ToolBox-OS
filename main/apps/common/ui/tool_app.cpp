@@ -11,6 +11,7 @@ ToolApp::ToolApp(const char* name, const lv_image_dsc_t& icon)
 
 void ToolApp::open_view(Extension kind, const ExtensionViewState& state)
 {
+    kind_ = kind;
     combo_ = false;
     updated_ = 0;
     GetHAL().applicationButtonFeedback = true;
@@ -58,13 +59,15 @@ bool ToolApp::handle_input(ToolPage& page, int64_t now)
     using A = ExtensionAction;
     using P = ExtensionPage;
     if (input == AppKey::Home || (input == AppKey::None && event.action == A::Back &&
-                                  (page.page == P::Main || page.page == P::Presets))) {
+                                  ((page.page == P::Main && kind_ != Extension::Timers) || page.page == P::Presets))) {
         close();
         return false;
     }
     bool accepted = false;
     if (input != AppKey::None) {
-        accepted = page.page == P::Main && key_action(input, now);
+        if (kind_ == Extension::Timers && page.page == P::Custom && event.action == A::SetTime)
+            act(event, now);
+        accepted = (page.page == P::Main || kind_ == Extension::Timers) && key_action(input, now);
     } else if (event.action == A::Back) {
         page.page = P::Main;
         on_back();

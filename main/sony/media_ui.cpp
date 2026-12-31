@@ -8,8 +8,8 @@
 namespace toolbox {
 namespace {
 using sony::MediaState;
-constexpr uint32_t card = 0x181d25, control = 0x202631, muted = 0x98a4b7;
-constexpr uint32_t blue = 0x9dc6ff, red = 0xfa6268, text = 0xf3f6fc;
+constexpr uint32_t card = 0x202020, control = 0x282828, muted = 0xb8b8b8;
+constexpr uint32_t blue = 0x9dc6ff, red = 0xfa6268, text = 0xffffff;
 constexpr int reviewWidth = 352, reviewHeight = 294, reviewStep = reviewWidth + 12;
 constexpr int galleryWidth = 326, galleryHeight = 220, galleryStep = galleryHeight + 14;
 
@@ -155,7 +155,11 @@ void CameraConnectPage::drawMedia() {
     lv_obj_set_style_bg_opa(mediaContent_, LV_OPA_TRANSP, 0);
     if (page_ != Page::DeleteMedia) trackMediaTouch(mediaContent_);
     title(page_ == Page::DeleteMedia ? "删除此媒体？" : page_ == Page::Gallery ? "相册" : "媒体回看",
-          page_ != Page::DeleteMedia);
+          true);
+    if (page_ == Page::Media) {
+        mediaGrid_ = cornerButton(cornerRight, MediaListPage);
+        grid(mediaGrid_, (cornerSize - 18) / 2, (cornerSize - 18) / 2);
+    }
     drawMediaContent();
 }
 void CameraConnectPage::drawMediaContent() {
@@ -171,6 +175,7 @@ void CameraConnectPage::drawMediaContent() {
                              (state.deleteError == 0x2019 ? "相机忙，删除失败" : "删除失败") :
                          pendingDelete(state) ? "正在删除" :
                          state.deleteResult == MediaState::Deleted ? "已删除" : "";
+    if (page_ == Page::Media) lv_obj_set_flag(mediaGrid_, LV_OBJ_FLAG_HIDDEN, !item);
     auto caption = [&](const char* s, int x, int y, int w, int h, const lv_font_t* font, uint32_t color = text) {
         return label(s, x, y - 83, w, h, font, color, false, mediaContent_);
     };
@@ -185,17 +190,15 @@ void CameraConnectPage::drawMediaContent() {
         if (state.status == MediaState::ListFailed || state.status == MediaState::Unconfirmed)
             action("重试", 158, 287, 150, 55, RefreshMedia, control);
         if (*result && !pendingDelete(state)) caption(result, 111, 270, 244, 40, &toolbox_misans_20, muted);
-        action("返回", 143, 381, 180, 49, Back, 0, muted);
     } else if (page_ == Page::Media) {
         drawMediaSlides();
-        grid(cornerButton(cornerRight, MediaListPage, mediaContent_, 83), (cornerSize - 18) / 2, (cornerSize - 18) / 2);
         const char* note = *result ? result :
                            state.status == MediaState::ListFailed ? "相册同步失败" :
                            state.status == MediaState::Loading ? "正在同步相册" : "";
         if (*note) {
             // Status floats over the preview's lower edge like the V4 notice, keeping the delete row clear.
             auto* pill = lv_obj_get_parent(caption(note, 113, 288, 240, 34, &toolbox_misans_20, text));
-            lv_obj_set_style_bg_color(pill, lv_color_hex(0x303a48), 0);
+            lv_obj_set_style_bg_color(pill, lv_color_hex(0x303030), 0);
             lv_obj_set_style_bg_opa(pill, LV_OPA_90, 0);
             lv_obj_set_style_radius(pill, 17, 0);
         }

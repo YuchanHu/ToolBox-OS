@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToolBox OS · 圆屏应用原型</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><path fill="#8dbfff" d="M3 11Q1 10 3 8L16 1Q18 0 20 1L33 8Q35 10 33 11L20 18Q18 19 16 18Z"/><path fill="#609af8" d="M3 16L6 14.4L16 20Q18 21 20 20L30 14.4L33 16Q35 17.5 33 19L20 26Q18 27 16 26L3 19Q1 17.5 3 16Z"/><path fill="#466fe6" d="M3 24L6 22.4L16 28Q18 29 20 28L30 22.4L33 24Q35 25.5 33 27L20 34Q18 35 16 34L3 27Q1 25.5 3 24Z"/></svg>ToolBox OS<span>圆屏交互原型</span></div>
+  <div class="modes"><button id="all">应用总览</button><button id="single">单屏体验</button></div>
+  <button id="help" title="操作说明" aria-label="操作说明"></button>
+</header>
+<main><nav aria-label="切换应用"></nav><section id="gallery"></section></main>
+<footer><span>M5Stack StopWatch　·　466 × 466</span><span>本地模拟　/　示例数据</span></footer>
+<dialog><form method="dialog"><button aria-label="关闭">×</button></form>
+<h2>操作说明</h2>
+<p>每个圆屏都能直接操作。点圆屏下方的放大图标进入单屏体验，用左右方向键切换应用，按 Esc 返回总览。</p>
+<p>点击下方的 A、B 键，或用键盘控制最近操作的应用。长按 A、B 两键可返回应用列表。列表可上下拖动或滚轮浏览，彩色参数条可横拖，点按后可微调。</p>
+<p>从圆屏顶部下拉查看时间和电量，1.5 秒内再次下拉打开控制中心。上划关闭。天气从中部下拉刷新，轻触水平仪唤出按钮，拖动表盘模拟倾斜。</p>
+<p>自定义倒计时可分别上下滑动时、分、秒，单屏模式可跳至最后 3 秒。相机录像期间锁定该圆屏，按 B 停录。连接、媒体、天气与传感器均为本地演示，请只输入虚构信息。</p>
+<p><label><input id="external" type="checkbox"> 模拟接入外部电源</label></p>
+<button id="reset">恢复示例数据</button>
+</dialog>
+<script src="core.js"></script>
+<script src="apps.js"></script>
+<script src="camera.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

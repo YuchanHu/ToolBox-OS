@@ -6,9 +6,9 @@ root = Path(__file__).resolve().parents[2]
 output = root / 'ui-preview/five-apps/actual'
 output.mkdir(exist_ok=True)
 names = ['counter-main', 'counter-confirm', 'timers-run', 'timers-run-controls',
-         'focus-run', 'focus-run-controls', 'focus-confirm', 'level-live',
+         'level-live',
          'level-live-controls', 'level-zero', 'level-pin', 'weather-empty',
-         'weather-city', 'focus-settings', 'timers-presets', 'timers-custom',
+         'weather-city', 'timers-presets', 'timers-custom',
          'weather-today', 'weather-tomorrow', 'weather-sun', 'weather-night']
 names += [f'weather-animation-{code}' for code in [103, 104, 501, 309, 305, 307, 313, 400, 404, 302, 304]]
 font = ImageFont.truetype(str(root / 'reference/MiSans/ttf/MiSans-Regular.ttf'), 20)
@@ -30,6 +30,6 @@ def board(filename, entries):
         sheet.paste(image, (x, y + 44), image)
     sheet.save(output / filename)
 
-board('overview.png', [('level-live', 'Level'), ('focus-run', 'Focus'), ('timers-run', 'Timers'),
+board('overview.png', [('level-live', 'Level'), ('timers-run', 'Timers'),
                        ('weather-today', 'Weather · 实际接口数据'), ('counter-main', 'Counter')])
 board('states.png', [(name, name) for name in names])

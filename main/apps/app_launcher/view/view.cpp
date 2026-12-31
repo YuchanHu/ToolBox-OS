@@ -1,4 +1,5 @@
 #include "view.h"
+#include <apps/common/audio/audio.h>
 #include <system/ui.h>
 #include <system/shell.h>
 #include <hal/hal.h>
@@ -23,6 +24,13 @@ constexpr int last_page = middle_page * 2;
 int wrap(int index, int count)
 {
     return (index % count + count) % count;
+}
+
+void page_sound(int direction)
+{
+    auto& hal = GetHAL();
+    if (hal.getButtonConfig().sfxEnabled && hal.getSpeakerVolume() > 0)
+        audio::play_tone_from_midi(direction > 0 ? 96 : 94);
 }
 }
 
@@ -93,8 +101,8 @@ void view::LauncherView::init(std::vector<mooncake::AppProps_t> apps)
         lv_obj_set_style_image_recolor(image, lv_color_white(), 0);
         lv_obj_center(image);
     }
-    lv_obj_add_event_cb(previous, [](lv_event_t* e) { static_cast<LauncherView*>(lv_event_get_user_data(e))->step(-1); }, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(next, [](lv_event_t* e) { static_cast<LauncherView*>(lv_event_get_user_data(e))->step(1); }, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(previous, [](lv_event_t* e) { static_cast<LauncherView*>(lv_event_get_user_data(e))->step(-1, true); }, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(next, [](lv_event_t* e) { static_cast<LauncherView*>(lv_event_get_user_data(e))->step(1, true); }, LV_EVENT_CLICKED, this);
     name_ = ui::text(panel_, count ? apps_[0].info.name.c_str() : "", 0, 326, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(name_, page_width, LV_PART_MAIN);
     lv_obj_set_align(name_, LV_ALIGN_TOP_MID);
@@ -111,6 +119,13 @@ void view::LauncherView::init(std::vector<mooncake::AppProps_t> apps)
         select_page();
         lv_obj_add_event_cb(scroll_, [](lv_event_t* event) {
             auto* view = static_cast<LauncherView*>(lv_event_get_user_data(event));
+            auto* touch = GetHAL().lvTouchpad;
+            if (touch && lv_indev_get_act() == touch && !lv_event_get_param(event) &&
+                lv_indev_get_scroll_obj(touch) == view->scroll_)
+                view->swipe_page_ = (lv_obj_get_scroll_x(view->scroll_) + page_width / 2) / page_width;
+        }, LV_EVENT_SCROLL_BEGIN, this);
+        lv_obj_add_event_cb(scroll_, [](lv_event_t* event) {
+            auto* view = static_cast<LauncherView*>(lv_event_get_user_data(event));
             const int previous = view->scroll_x_;
             const int current = lv_obj_get_scroll_x(view->scroll_);
             view->scroll_x_ = current;
@@ -123,6 +138,12 @@ void view::LauncherView::init(std::vector<mooncake::AppProps_t> apps)
         }, LV_EVENT_SCROLL, this);
         lv_obj_add_event_cb(scroll_, [](lv_event_t* event) {
             auto* view = static_cast<LauncherView*>(lv_event_get_user_data(event));
+            const int x = lv_obj_get_scroll_x(view->scroll_);
+            if (view->swipe_page_ && x % page_width == 0) {
+                const int delta = x / page_width - *view->swipe_page_;
+                view->swipe_page_.reset();
+                if (delta % static_cast<int>(view->apps_.size()) != 0) page_sound(delta);
+            }
             shell_drawer_settled(view->root());
         }, LV_EVENT_SCROLL_END, this);
         lv_obj_add_event_cb(scroll_, draw_scroll_background, LV_EVENT_DRAW_MAIN_BEGIN, this);
@@ -255,10 +276,12 @@ void view::LauncherView::select_page()
     }
 }
 
-void view::LauncherView::step(int direction)
+void view::LauncherView::step(int direction, bool touch)
 {
-    if (apps_.empty()) return;
+    if (apps_.size() < 2) return;
+    swipe_page_.reset();
     const int page = (lv_obj_get_scroll_x(scroll_) + page_width / 2) / page_width;
+    if (touch) page_sound(direction);
     lv_obj_scroll_to_x(scroll_, (page + direction) * page_width, LV_ANIM_ON);
 }
 

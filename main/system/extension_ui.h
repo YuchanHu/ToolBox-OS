@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace toolbox {
-enum class ExtensionPage { Main, Presets, Custom, Settings, Calibration, City, Details, Hourly, Daily, Stats };
+enum class ExtensionPage { Main, Presets, Custom, Settings, Calibration, City, Details, Hourly, Daily };
 enum class ExtensionAction {
     None,
     Back,
@@ -19,35 +19,33 @@ enum class ExtensionAction {
     Save,
     Preset,
     Edit,
-    Plus,
-    Minus,
+    SetTime,
+    Day,
     Search,
     Input,
     City,
     Refresh,
     Calibrate,
     Sound,
-    Zero,
-    Stats
+    Reset
 };
 struct ExtensionEvent {
     ExtensionAction action = ExtensionAction::None;
     int value = 0;
     std::string text{};
+    std::array<int, 3> time{};
 };
 struct ExtensionViewState {
     Extension kind = Extension::Counter;
     ExtensionPage page = ExtensionPage::Main;
-    std::string time = "25:00", detail, message;
+    std::string time = "00:00", detail, message;
     uint64_t count = 0;
     Countdown::State timer = Countdown::State::Ready;
     double progress = 1;
-    int round = 0, completed = 0;
-    bool rest = false, confirm = false, frozen = false, sound = true, pin = false;
+    bool confirm = false, frozen = false, sound = true, pin = false;
     double angle = 0, x = 0, y = 0, direction = 0, error = 180, tolerance = .1, target = 0;
     bool valid = false;
-    int edit = 0;
-    std::array<int, 3> values{25, 5, 15};
+    std::array<int, 3> values{};
     WeatherResult weather;
     int day = 0;
 };
@@ -74,11 +72,21 @@ class ExtensionView {
     std::vector<lv_obj_t *> values_;
     ExtensionEvent pending_;
     uint32_t revealed_at_ = 0, frame_at_ = 0, city_revision_ = UINT32_MAX;
-    lv_obj_t *sky_ = nullptr, *pull_hint_ = nullptr;
+    lv_obj_t *pull_hint_ = nullptr;
     lv_point_t pull_origin_{};
     bool pulling_ = false;
     std::vector<lv_point_precise_t> hourly_points_;
     void forecast_page();
+    struct Wheel {
+        lv_obj_t *column = nullptr;
+        lv_obj_t *labels[5]{};
+        int count = 60, initial = 0, value = 0, origin = 0;
+        bool dragged = false;
+        void position(int pixels);
+    };
+    std::array<Wheel, 3> wheels_{};
+    static void wheel_event(lv_event_t *event);
+    void time_picker();
     int previous_day_ = 0;
     std::array<int, 3> level_display_{};
     static void event(lv_event_t *event);

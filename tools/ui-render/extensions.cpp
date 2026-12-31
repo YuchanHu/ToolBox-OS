@@ -1,6 +1,5 @@
 #include <apps/app_counter/app_counter.h>
 #include <apps/app_timers/app_timers.h>
-#include <apps/app_focus/app_focus.h>
 #include <apps/app_level/app_level.h>
 #include <apps/app_weather/app_weather.h>
 #include <cJSON.h>
@@ -11,6 +10,9 @@
 #include <iostream>
 #include <iterator>
 #include <system/weather_decode.h>
+#include <system/touch_input.h>
+extern toolbox::TouchHistory input_history;
+extern void require_glyphs(lv_obj_t*);
 
 extern void advance(unsigned);
 extern void screenshot(const char *);
@@ -108,12 +110,12 @@ void check_extensions() {
         cJSON_Delete(cached);
     }
 
-    for (auto kind : {Extension::Level, Extension::Focus, Extension::Timers, Extension::Counter, Extension::Weather}) {
+    for (auto kind : {Extension::Level, Extension::Timers, Extension::Counter, Extension::Weather}) {
         ExtensionViewState state;
         state.kind = kind;
         state.count = 128;
-        state.time = kind == Extension::Focus ? "18:42" : "06:32";
-        state.detail = kind == Extension::Focus ? "专注 · 第 1 / 4 轮" : "10 分钟";
+        state.time = "06:32";
+        state.detail = "10 分钟";
         state.progress = .65;
         state.timer = Countdown::State::Running;
         state.valid = true;
@@ -122,12 +124,12 @@ void check_extensions() {
         state.y = -1.88;
         state.direction = -40;
         state.error = 2.35;
-        const char *names[] = {"counter-main", "timers-run", "focus-run", "level-live", "weather-empty"};
+        const char *names[] = {"counter-main", "timers-run", "level-live", "weather-empty"};
         ExtensionView view(kind);
         view.update(state, lv_tick_get());
         advance(40);
         screenshot(names[static_cast<int>(kind)]);
-        if (kind == Extension::Level || kind == Extension::Focus || kind == Extension::Timers) {
+        if (kind == Extension::Level || kind == Extension::Timers) {
             require(!view.controls_visible(), "Main controls must start hidden");
             view.reveal(lv_tick_get());
             view.update(state, lv_tick_get());
@@ -166,20 +168,22 @@ void check_extensions() {
             state.page = ExtensionPage::Settings;
             view.update(state, lv_tick_get());
             screenshot("level-settings");
+            advance(420);
+            auto* level_row = lv_obj_get_parent(find_text(lv_screen_active(), "提示音"));
+            auto* options = lv_obj_get_parent(level_row);
+            lv_obj_invalidate(options);
+            lv_refr_now(nullptr);
+            const auto enabled = framebuffer;
+            state.sound = false;
+            view.update(state, lv_tick_get());
+            lv_obj_invalidate(options);
+            lv_refr_now(nullptr);
+            require(enabled != framebuffer && find_text(level_row, "关闭"), "Changed values must invalidate the row cache");
         }
         if (kind == Extension::Counter) {
             state.confirm = true;
             view.update(state, lv_tick_get());
             screenshot("counter-confirm");
-        }
-        if (kind == Extension::Focus) {
-            state.confirm = true;
-            view.update(state, lv_tick_get());
-            screenshot("focus-confirm");
-            state.confirm = false;
-            state.page = ExtensionPage::Settings;
-            view.update(state, lv_tick_get());
-            screenshot("focus-settings");
         }
         if (kind == Extension::Timers) {
             state.page = ExtensionPage::Presets;
@@ -189,6 +193,30 @@ void check_extensions() {
             state.values = {0, 10, 0};
             view.update(state, lv_tick_get());
             screenshot("timers-custom");
+            auto move = [&](int16_t x, int16_t end) {
+                input_history.push({true, x, 242, lv_tick_get()});
+                advance(32);
+                input_history.push({true, x, end, lv_tick_get()});
+                advance(32);
+                input_history.push({false, x, end, lv_tick_get()});
+                advance(190);
+                auto e = view.take_event();
+                require(e.action == ExtensionAction::SetTime, "Time picker drag commits the selected value");
+                return e.time;
+            };
+            require(move(97,306)[0] == 99, "Hours wrap from zero to 99");
+            require(move(229,178)[1] == 11, "Minute wheel advances independently");
+            auto values = move(360,306);
+            require(values[0] == 99 && values[1] == 11 && values[2] == 59, "Three wheels retain independent values");
+            click("使用");
+            auto e = view.take_event();
+            require(e.action == ExtensionAction::Confirm && e.time == values, "Use sends the complete selected time");
+            state.page = ExtensionPage::Main;
+            state.time = state.detail = "99:11:59";
+            view.update(state, lv_tick_get());
+            advance(100);
+            require_glyphs(lv_obj_get_child(lv_screen_active(), -1));
+            screenshot("timers-hours");
         }
         if (kind == Extension::Weather) {
             state.page = ExtensionPage::City;
@@ -202,7 +230,9 @@ void check_extensions() {
             }
             require(keyboard!=nullptr,"City search must have a visible keyboard");
             lv_obj_update_layout(keyboard);lv_area_t bounds;lv_obj_get_coords(keyboard,&bounds);
-            require(bounds.y1>=300&&bounds.y2<466,"Keyboard must stay within circular screen height");
+            const int dx = std::max(234-bounds.x1, bounds.x2-234);
+            const int dy = std::max(233-bounds.y1, bounds.y2-233);
+            require(dx*dx + dy*dy < 233*233,"The entire city keyboard must fit inside the round display");
             lv_buttonmatrix_set_selected_button(keyboard,10);
             lv_obj_send_event(keyboard,LV_EVENT_VALUE_CHANGED,nullptr);
             auto typed=view.take_event();
@@ -237,6 +267,17 @@ void check_extensions() {
         view.update(state, lv_tick_get());
         advance(40);
         screenshot("weather-today");
+        input_history.push({true, 260, 177, lv_tick_get()});
+        advance(40);
+        input_history.push({true, 260, 264, lv_tick_get()});
+        advance(40);
+        input_history.push({false, 260, 264, lv_tick_get()});
+        advance(40);
+        require(view.take_event().action == ExtensionAction::Refresh, "Pulling the weather from the middle refreshes it");
+        state.page = ExtensionPage::Details;
+        view.update(state, lv_tick_get());
+        advance(40);
+        screenshot("weather-details");
         state.page = ExtensionPage::Daily;
         view.update(state, lv_tick_get());
         advance(40);
@@ -257,6 +298,17 @@ void check_extensions() {
         view.update(state, lv_tick_get());
         advance(40);
         screenshot("weather-hourly");
+        auto* hourly = lv_obj_get_parent(lv_obj_get_parent(find_text(lv_screen_active(), "降水概率 8%")));
+        require(lv_obj_get_child_count(hourly) == hours.size() && lv_obj_get_scroll_bottom(hourly) == 7 * 72,
+                "All hourly samples must be reachable below the chart");
+        advance(600);
+        lv_obj_scroll_to_y(hourly, 7 * 72, LV_ANIM_OFF);
+        lv_refr_now(nullptr);
+        const auto cached_hours = framebuffer;
+        lv_obj_send_event(hourly, LV_EVENT_REFRESH, nullptr);
+        lv_obj_invalidate(hourly);
+        lv_refr_now(nullptr);
+        require(cached_hours == framebuffer, "Compact cached rows should retain temperatures and badges");
         state.weather = domestic;
         state.page = ExtensionPage::Main;
         state.day = 1;
@@ -335,35 +387,6 @@ void check_extensions() {
         close(app);
     }
     {
-        AppFocus app;
-        open(app);
-        key(app, false);
-        poll(app, false, false, 1200);
-        key(app, false);
-        key(app, true);
-        require(find_text(lv_screen_active(), "再次按 KEYA 退出专注"), "First A requests focus exit");
-        poll(app, false, false, 1100);
-        key(app, true);
-        require(find_text(lv_screen_active(), "25:00"), "Second A exits focus");
-        require(settings.GetInt("completed", 0) == 0, "Abandoned focus cannot count as completed");
-        for (int round = 0; round < 4; ++round) {
-            key(app, false);
-            lv_tick_inc(25 * 60 * 1000);
-            app.baseUpdate();
-            poll(app, false, false, 1100);
-            require(settings.GetInt("completed", 0) == round + 1, "Natural focus completion counted exactly once");
-            if (round < 3) {
-                click("开始休息");
-                poll(app, false, false);
-                lv_tick_inc(5 * 60 * 1000);
-                app.baseUpdate();
-                poll(app, false, false);
-            }
-        }
-        require(find_text(lv_screen_active(), "15:00"), "Fourth focus schedules long rest");
-        close(app);
-    }
-    {
         AppWeather app;
         open(app);
         const int feedback = GetHAL().vibration_count;
@@ -405,6 +428,6 @@ void check_extensions() {
         close(app);
     }
     require(!GetHAL().applicationButtonFeedback, "Close must restore legacy hardware feedback");
-    std::cout << "Passed five-app production UI rendering, hidden controls, monotonic timer, two-axis/PIN, counter "
+    std::cout << "Passed four-app production UI rendering, hidden controls, monotonic timer, two-axis/PIN, counter "
                  "persistence and physical key workflows\n";
 }

@@ -1,6 +1,7 @@
 #include "shell.h"
 #include "fonts.h"
 #include "ui.h"
+#include "round_ui.h"
 #include "ble.h"
 #include "runtime.h"
 #include <src/core/lv_obj_draw_private.h>
@@ -24,18 +25,22 @@ constexpr int wipe_height = ui::screen_diameter;
 lv_obj_t *drawer, *lockscreen, *lock_content, *digital, *date_label, *status, *dial;
 lv_obj_t *overlay, *clock_panel, *clock_time, *clock_battery, *controls;
 lv_obj_t *control_battery, *wifi_button, *settings, *dial_date, *dial_battery;
-lv_obj_t *brightness, *volume, *ble_button, *network_text;
+lv_obj_t *brightness, *volume, *network_text;
+lv_obj_t* settings_list = nullptr;
+int settings_offset = 0;
+lv_obj_t *wifi_icon, *wifi_indicator;
 lv_obj_t *network_name = nullptr;
 lv_obj_t *control_time, *brightness_value, *volume_value, *dial_battery_icon;
 lv_obj_t *lock_wifi, *lock_battery, *dial_day, *lock_status_row;
 lv_obj_t *clock_battery_icon, *control_battery_icon;
 lv_obj_t *unlock_wipe = nullptr;
 lv_draw_buf_t *unlock_lock_pixels = nullptr, *unlock_drawer_pixels = nullptr;
-// Cached pixels of the settled control center, used to slide the sheet while
-// closing it instead of re-rendering every widget for each drag step.
+// One image serves both directions of the second pull. Live widgets take over at rest.
 lv_obj_t *controls_motion = nullptr;
-lv_draw_buf_t *controls_pixels = nullptr;
-bool controls_captured = false;
+lv_draw_buf_t *controls_pixels = nullptr, *clock_pixels = nullptr;
+lv_obj_t* clock_content = nullptr;
+bool taking_clock_snapshot = false;
+bool controls_captured = false, prepare_pending = false;
 int controls_sheet_y = 0;
 bool overlay_face_cached = false, backdrop_dimmed = false;
 
@@ -83,10 +88,14 @@ bool drawer_snapshot_dirty = false;
 std::array<int, 3> hand_steps{-1, -1, -1};
 uint32_t last_second = UINT32_MAX;
 bool was_pressed = false, captured = false, unlock_dragging = false;
+lv_obj_t* top_tap_target = nullptr;
+bool top_tap_moved = false;
+uint32_t top_tap_down = 0;
+const ShellTap* current_top_tap = nullptr;
 // Live-tracked drag state for the two pull-down overlays (time card / control center).
 bool pull_dragging = false, pull_closing = false;
 lv_obj_t *pull_surface = nullptr;
-int pull_height = 0;
+int pull_height = 0, pull_origin = 0;
 int start_x, start_y, last_x, last_y;
 bool pending_brightness = false, pending_volume = false, pending_wifi = false;
 bool save_brightness = false, save_volume = false;
@@ -175,13 +184,21 @@ bool painted_bounds(lv_obj_t* object, lv_area_t& bounds)
 void invalidate_controls_move(int previous_y, int y, bool sliding)
 {
     lv_area_t sheet;
-    lv_obj_get_coords(controls, &sheet);
+    lv_obj_get_coords(sliding ? overlay : controls, &sheet);
     const int shift = y - previous_y;
     const int offset = sliding ? y : 0;
     const int bottom = sheet.y2 + offset;
     const lv_area_t edge{sheet.x1, bottom - std::max(shift, 0) + 1,
                          sheet.x2, bottom - std::min(shift, 0)};
     lv_obj_invalidate_area(overlay, &edge);
+    if (sliding) {
+        // A single continuous band avoids separate DMA windows for each slider.
+        // The black margins outside these rows never change.
+        const lv_area_t content{sheet.x1 + 16, sheet.y1 + std::min(previous_y, y) + 24,
+                                sheet.x2 - 16, sheet.y1 + std::max(previous_y, y) + 429};
+        lv_obj_invalidate_area(overlay, &content);
+        return;
+    }
     for (uint32_t index = 0; index < lv_obj_get_child_count(controls); ++index) {
         lv_area_t area;
         if (!painted_bounds(lv_obj_get_child(controls, index), area)) continue;
@@ -230,17 +247,36 @@ void capture_control_center(lv_event_t* event)
 
 // Draws the cached sheet; the panel carries the sheet's current position.
 // The panel's opaque background lets LVGL skip the face beneath it.
-void draw_control_sheet(lv_event_t* event)
+void draw_sheet(lv_event_t* event)
 {
-    if (!controls_pixels) return;
+    auto* surface = lv_event_get_current_target_obj(event);
+    auto* pixels = surface == controls_motion ? controls_pixels : clock_pixels;
+    if (!pixels || taking_clock_snapshot) return;
+    auto* layer = lv_event_get_layer(event);
+    lv_area_t box;
+    lv_obj_get_coords(surface, &box);
+#if LV_USE_OS == LV_OS_NONE && LV_DRAW_SW_DRAW_UNIT_CNT == 1
+    if (layer->draw_buf && layer->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED && layer->opa >= LV_OPA_MAX) {
+        const auto clip = layer->_clip_area;
+        const auto* src = pixels->data + (clip.y1 - box.y1) * pixels->header.stride +
+                          2 * (clip.x1 - box.x1);
+        auto* dst = static_cast<uint8_t*>(lv_draw_buf_goto_xy(layer->draw_buf, clip.x1 - layer->buf_area.x1,
+                                                               clip.y1 - layer->buf_area.y1));
+        const int bytes = lv_area_get_width(&clip) * 2;
+        for (int y = clip.y1; y <= clip.y2; ++y) {
+            std::memcpy(dst, src, bytes);
+            dst += layer->draw_buf->header.stride;
+            src += pixels->header.stride;
+        }
+        layer->_clip_area = {0, 0, -1, -1};
+        return;
+    }
+#endif
     lv_draw_image_dsc_t image;
     lv_draw_image_dsc_init(&image);
-    image.src = controls_pixels;
-    lv_area_t coords;
-    lv_obj_get_coords(controls_motion, &coords);
-    const lv_area_t bounds{coords.x1, coords.y1, coords.x1 + controls_pixels->header.w - 1,
-                           coords.y1 + controls_pixels->header.h - 1};
-    lv_draw_image(lv_event_get_layer(event), &image, &bounds);
+    image.src = pixels;
+    lv_draw_image(layer, &image, &box);
+    layer->_clip_area = {0, 0, -1, -1};
 }
 
 void start_controls_slide()
@@ -289,6 +325,15 @@ void move_surface(lv_obj_t* surface, int y)
         controls_sheet_y = y;
         return;
     }
+    if (surface == clock_panel && !lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN) &&
+        !lv_obj_has_flag(surface, LV_OBJ_FLAG_HIDDEN)) {
+        without_invalidation([&] { lv_obj_set_y(surface, y); });
+        lv_area_t area;
+        lv_obj_get_coords(surface, &area);
+        area.y2 += std::max(0, previous_y - y);
+        lv_obj_invalidate_area(overlay, &area);
+        return;
+    }
     if (surface != controls || lv_obj_has_flag(surface, LV_OBJ_FLAG_HIDDEN) ||
         lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_y(surface, y);
@@ -317,8 +362,8 @@ void set_overlay_face(bool cached)
 {
     if (overlay_face_cached == cached) return;
     overlay_face_cached = cached;
-    const lv_opa_t live_opacity = backdrop_dimmed ? backdrop_opacity : LV_OPA_TRANSP;
-    lv_obj_set_style_bg_opa(overlay, cached ? LV_OPA_COVER : live_opacity, 0);
+    const lv_opa_t live_opacity = backdrop_dimmed ? backdrop_opacity : lv_opa_t(LV_OPA_TRANSP);
+    lv_obj_set_style_bg_opa(overlay, cached ? lv_opa_t(LV_OPA_COVER) : live_opacity, 0);
 }
 
 // A settled control center covers the backdrop already.
@@ -328,7 +373,7 @@ void set_backdrop(bool dimmed)
     backdrop_dimmed = dimmed;
     const auto refresh = [&] {
         if (overlay_face_cached) lv_obj_invalidate(overlay);
-        else lv_obj_set_style_bg_opa(overlay, dimmed ? backdrop_opacity : LV_OPA_TRANSP, 0);
+        else lv_obj_set_style_bg_opa(overlay, dimmed ? backdrop_opacity : lv_opa_t(LV_OPA_TRANSP), 0);
     };
     if (!lv_obj_has_flag(controls, LV_OBJ_FLAG_HIDDEN) && surface_y(controls) == 0)
         without_invalidation(refresh);
@@ -351,16 +396,22 @@ void hide_overlay()
 // above the screen edge, so bringing it in repaints nothing.
 void present_surface(lv_obj_t* surface)
 {
-    lv_obj_add_flag(surface == controls ? clock_panel : controls, LV_OBJ_FLAG_HIDDEN);
+    // Let the second sheet cover the clock progressively, including reversals.
+    if (surface == clock_panel) {
+        stop_controls_slide(false);
+        lv_obj_add_flag(controls, LV_OBJ_FLAG_HIDDEN);
+    } else if (overlay_level != 1) {
+        lv_obj_add_flag(clock_panel, LV_OBJ_FLAG_HIDDEN);
+    }
     const bool sliding = surface == controls && controls_sliding();
     const bool overlay_hidden = lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN);
     if (!sliding && (overlay_hidden || lv_obj_has_flag(surface, LV_OBJ_FLAG_HIDDEN))) {
-        if (surface == controls) controls_captured = false;
         lv_obj_set_y(surface, -surface_height(surface));
         lv_obj_update_layout(surface);
         lv_obj_remove_flag(surface, LV_OBJ_FLAG_HIDDEN);
     }
     if (overlay_hidden) {
+        controls_captured = false;
         const bool can_reuse_face = locked && lockscreen && unlock_lock_pixels && !lock_snapshot_dirty &&
             rendered_progress == 0 && page == Page::None && lv_obj_get_child(lv_screen_active(), -1) == lockscreen;
         without_invalidation([&] {
@@ -390,14 +441,19 @@ void overlay_settled(lv_anim_t*)
         update_time();
         return;
     }
-    if (overlay_level == 1 && lv_obj_has_flag(clock_panel, LV_OBJ_FLAG_HIDDEN)) {
+    if (overlay_level == 1) {
         // An abandoned second pull retreats and leaves the time card showing.
+        stop_controls_slide(false);
         lv_obj_add_flag(controls, LV_OBJ_FLAG_HIDDEN);
         move_surface(clock_panel, 0);
         lv_obj_remove_flag(clock_panel, LV_OBJ_FLAG_HIDDEN);
     }
-    if (overlay_level == 2) stop_controls_slide(true);
+    if (overlay_level == 2) {
+        lv_obj_add_flag(clock_panel, LV_OBJ_FLAG_HIDDEN);
+        stop_controls_slide(true);
+    }
     set_backdrop(overlay_level == 1);
+    prepare_pending = overlay_level == 1;
 }
 
 void animate_surface(lv_obj_t* surface, int target_y, int duration)
@@ -410,7 +466,8 @@ void animate_surface(lv_obj_t* surface, int target_y, int duration)
     lv_anim_set_values(&animation, surface_y(surface), target_y);
     lv_anim_set_duration(&animation, duration);
     lv_anim_set_exec_cb(&animation, overlay_position);
-    lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
+    lv_anim_set_path_cb(&animation, lv_anim_path_custom_bezier3);
+    lv_anim_set_bezier3_param(&animation, 220, 625, 330, 1024);
     lv_anim_set_completed_cb(&animation, overlay_settled);
     lv_anim_start(&animation);
 }
@@ -418,8 +475,8 @@ void animate_surface(lv_obj_t* surface, int target_y, int duration)
 void show_overlay(int level)
 {
     const int previous = overlay_level;
-    if (level == 0) stop_controls_slide(false);
     if (level == 0 && previous == 0) {
+        stop_controls_slide(false);
         lv_anim_delete(clock_panel, overlay_position);
         lv_anim_delete(controls, overlay_position);
         hide_overlay();
@@ -429,6 +486,7 @@ void show_overlay(int level)
     last_second = UINT32_MAX;
     auto* surface = (level == 2 || previous == 2) ? controls : clock_panel;
     present_surface(surface);
+    if (surface == controls) start_controls_slide();
     overlay_closing = level == 0;
     if (overlay_closing && overlay_face_cached) set_backdrop(false);
     if (level == 1) clock_shown_at = lv_tick_get();
@@ -603,6 +661,14 @@ void settle_unlock(bool complete)
     lv_anim_start(&animation);
 }
 
+void refresh_wifi_button(bool enabled)
+{
+    const auto fg = lv_color_hex(enabled ? round_ui::blue : round_ui::muted);
+    if (!lv_color_eq(lv_obj_get_style_image_recolor(wifi_icon, LV_PART_MAIN), fg))
+        lv_obj_set_style_image_recolor(wifi_icon, fg, 0);
+    lv_obj_set_state(wifi_indicator, LV_STATE_CHECKED, enabled);
+}
+
 // Refreshes the time/battery card shown by the pull-down overlays: `clock` selects the
 // small time-card widgets (level 1) vs. the control-center widgets (level 2).
 void refresh_overlay_card(bool clock)
@@ -612,10 +678,42 @@ void refresh_overlay_card(bool clock)
     localtime_r(&now, &tm);
     const auto power = GetHAL().getBatteryStatus();
     auto* battery_icon = clock ? clock_battery_icon : control_battery_icon;
-    ui::battery_level(battery_icon, power.percent, clock ? 0xc3ddff : 0xf3f6fc);
+    ui::battery_level(battery_icon, power.percent, clock ? 0xc3ddff : 0xffffff);
     ui::battery_external_power(battery_icon, power.external_power);
     ui::set_text_fmt(clock ? clock_time : control_time, "%02d:%02d", tm.tm_hour, tm.tm_min);
     ui::set_text_fmt(clock ? clock_battery : control_battery, "%d%%", power.percent);
+    if (clock) {
+        static int last_minute = -1, last_power = -1;
+        const int minute = tm.tm_hour * 60 + tm.tm_min;
+        const int charge = power.percent + (power.external_power ? 256 : 0);
+        if (!clock_pixels || minute != last_minute || charge != last_power) {
+            last_minute = minute;
+            last_power = charge;
+            taking_clock_snapshot = true;
+            refresh_snapshot(clock_content, clock_pixels);
+            taking_clock_snapshot = false;
+        }
+    }
+}
+
+// Build the second sheet while the first is stationary. A failed allocation
+// leaves the existing live-widget path available, including on a rapid repull.
+void prepare_controls()
+{
+    refresh_overlay_card(false);
+    refresh_wifi_button(GetHAL().isWifiEnabled());
+    if (!pending_brightness) {
+        int value = GetHAL().getBackLightBrightness();
+        lv_slider_set_value(brightness, value, LV_ANIM_OFF);
+        ui::set_text_fmt(brightness_value, "%d", value);
+    }
+    if (!pending_volume) {
+        int value = GetHAL().getSpeakerVolume();
+        lv_slider_set_value(volume, value, LV_ANIM_OFF);
+        ui::set_text_fmt(volume_value, "%d", value);
+    }
+    refresh_snapshot(controls, controls_pixels);
+    controls_captured = controls_pixels != nullptr;
 }
 
 // Arms live finger-tracking for the pull-down overlays, mirroring unlock_dragging but for
@@ -634,15 +732,22 @@ void arm_pull_drag(bool opening)
     if (opening) {
         present_surface(pull_surface);
         refresh_overlay_card(target_level == 1);
+        if (pull_surface == controls) {
+            refresh_wifi_button(GetHAL().isWifiEnabled());
+            start_controls_slide();
+        }
     } else if (pull_surface == controls) {
         // Closing slides the cached pixels; a sheet that was never captured
         // simply keeps the live-render path.
         start_controls_slide();
-    } else if (overlay_face_cached) {
+    } else {
+        stop_controls_slide(false);
+        lv_obj_add_flag(controls, LV_OBJ_FLAG_HIDDEN);
         // Restore the face as the time card starts sliding out, while its
         // covered rows can still be painted from the same cached image.
-        set_backdrop(false);
+        if (overlay_face_cached) set_backdrop(false);
     }
+    pull_origin = surface_y(pull_surface);
 }
 
 // Finishes a pull-down drag: continues from wherever the finger left the surface, with a
@@ -655,9 +760,9 @@ void settle_pull(int target_level)
     const int current_y = surface_y(pull_surface);
     const int target_y = shown ? 0 : -pull_height;
     const int remaining = std::abs(target_y - current_y);
-    const int duration = pull_motion.velocity != 0
-        ? std::clamp(static_cast<int>(remaining / std::abs(pull_motion.velocity)), std::min(2 * remaining, 120), 200)
-        : std::clamp(2 * remaining, 80, 200);
+    const float speed = (target_y - current_y) * pull_motion.velocity < 0 ? std::abs(pull_motion.velocity) : 0.f;
+    const int duration = std::clamp(int(remaining * 1.6f / std::max(speed, 0.5f)),
+                                    std::min(125, 60 + remaining), std::min(210, 105 + remaining));
     last_second = UINT32_MAX;
     // Only a real "was showing, now hiding" transition should block new touches/snapshots
     // while it finishes; reverting an aborted open-drag back to 0 shouldn't.
@@ -812,6 +917,12 @@ void tick(lv_timer_t*)
         lv_obj_set_style_translate_y(lock_content, static_cast<int>(lv_rand(0, 8)) - 4, 0);
     }
     if (overlay_level == 1 && !was_pressed && lv_tick_elaps(clock_shown_at) >= 1500) show_overlay(0);
+    // Keep snapshot work out of the final frame and out of an immediate repull.
+    if (prepare_pending && overlay_level == 1 && !was_pressed && !controls_sliding() &&
+        lv_tick_elaps(clock_shown_at) >= 245) {
+        prepare_pending = false;
+        prepare_controls();
+    }
     if (pending_brightness && runtime().post({CommandType::Brightness, desired_brightness, save_brightness})) {
         pending_brightness = save_brightness = false;
     }
@@ -835,9 +946,11 @@ void tick(lv_timer_t*)
         refresh_snapshot(lockscreen, unlock_lock_pixels);
         lock_snapshot_dirty = false;
     }
-    const bool ble_on = ble_enabled();
-
-    if (ble_status) ui::set_text(ble_status, ble_error() == ESP_ERR_NO_MEM ? "内部内存不足" : ble_error() != ESP_OK ? "BLE 开启失败" : ble_on ? "BLE 已开启" : "BLE 已关闭");
+    if (ble_status) {
+        const auto error = ble_error();
+        ui::set_text(ble_status, error == ESP_ERR_NO_MEM ? "内部内存不足" : error != ESP_OK ? "BLE 开启失败" :
+                     ble_enabled() ? "BLE 已开启" : "BLE 已关闭");
+    }
     auto network = GetHAL().getWifiStatus();
     if (network.configMode && !provisioning_visible) {
         show_overlay(0);
@@ -852,24 +965,14 @@ void tick(lv_timer_t*)
             ui::set_text(network_text, network.apUrl.c_str());
         } else {
             const char* state = network.connected ? "已连接" : network.mode == Hal::WifiMode::Error ? "连接失败" : network.enabled ? "正在连接" : "Wi-Fi 已关闭";
-            ui::set_text(network_name, network.ssid.c_str());
-            ui::set_text_fmt(network_text, "%s\n%s", state, network.ipAddress.c_str());
+            ui::set_text(network_name, network.ssid.empty() ? "未连接" : network.ssid.c_str());
+            ui::set_text(network_text, network.connected ? network.ipAddress.c_str() : "开启后连接已保存网络");
+            ui::set_text(lv_obj_get_child(lv_obj_get_parent(wifi_switch), 1), state);
             lv_obj_set_state(wifi_switch, LV_STATE_CHECKED, network.enabled);
         }
     }
     if (overlay_level != 2) return;
-    for (auto* tile : {wifi_button, ble_button}) {
-        const bool on = tile == wifi_button ? GetHAL().isWifiEnabled() : ble_on;
-        const auto bg = lv_color_hex(on ? accent : 0x202631);
-        auto* content = lv_obj_get_child(tile, 1);
-        const auto fg = lv_color_hex(on ? 0x081627 : 0xf3f6fc);
-        auto* caption = lv_obj_get_child(content, 1);
-        if (!lv_color_eq(lv_obj_get_style_bg_color(tile, LV_PART_MAIN), bg)) lv_obj_set_style_bg_color(tile, bg, 0);
-        if (!lv_color_eq(lv_obj_get_style_text_color(caption, LV_PART_MAIN), fg)) {
-            lv_obj_set_style_text_color(caption, fg, 0);
-            lv_obj_set_style_image_recolor(lv_obj_get_child(content, 0), fg, 0);
-        }
-    }
+    refresh_wifi_button(network.enabled);
     if (lv_indev_get_state(GetHAL().lvTouchpad) == LV_INDEV_STATE_RELEASED) {
         if (!pending_brightness) {
             const int value = GetHAL().getBackLightBrightness();
@@ -903,28 +1006,25 @@ void slider_event(lv_event_t* event)
 
 lv_obj_t* slider_card(lv_obj_t* parent, bool is_brightness, int top, lv_obj_t** output)
 {
-    auto* card = panel(parent, 69, top, 328, 66, 0x202631, 25);
-    icon(card, is_brightness ? &toolbox_icon_sun_28 : &toolbox_icon_sound_28, 20, 19);
-    *output = text(card, "", 274, 21, 40, &toolbox_misans_18);
+    const int width = parent == controls && !is_brightness ? 396 : 432;
+    auto* card = panel(parent, (466-width)/2, top, width, 80, round_ui::card, 40);
     auto* slider = lv_slider_create(card);
     lv_obj_remove_style_all(slider);
-    lv_obj_set_pos(slider, 66, 29);
-    lv_obj_set_size(slider, 190, 8);
+    lv_obj_set_pos(slider, 0, 0);
+    lv_obj_set_size(slider, width, 80);
     lv_slider_set_range(slider, is_brightness ? 10 : 0, 100);
     const int value = is_brightness ? GetHAL().getBackLightBrightness() : GetHAL().getSpeakerVolume();
     lv_slider_set_value(slider, value, LV_ANIM_OFF);
-    lv_label_set_text_fmt(*output, "%d", value);
-    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(0x4d5664), LV_PART_MAIN);
-    lv_obj_set_style_radius(slider, 8, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(accent), LV_PART_INDICATOR);
-    lv_obj_set_style_radius(slider, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(accent), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(slider, 4, LV_PART_KNOB);
-    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_ext_click_area(slider, 20);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(is_brightness ? 0x325f97 : 0x654887), LV_PART_INDICATOR);
+    lv_obj_set_style_radius(slider, 40, LV_PART_MAIN);
+    lv_obj_set_style_radius(slider, 40, LV_PART_INDICATOR);
+    icon(card, is_brightness ? &toolbox_icon_sun_28 : &toolbox_icon_sound_28, 26, 26, round_ui::ink);
+    text(card, is_brightness ? "亮度" : "音量", 63, 23, 75, &toolbox_misans_26, round_ui::ink);
+    *output = text(card, "", width-113, 19, 68, &toolbox_misans_semibold_36, round_ui::ink);
+    lv_obj_set_style_text_align(*output, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_text_fmt(*output, "%d", value);
+    text(card, "%", width-45, 32, 23, &toolbox_misans_20, round_ui::ink);
     lv_obj_set_user_data(slider, reinterpret_cast<void*>(static_cast<uintptr_t>(is_brightness ? 1 : 0)));
     lv_obj_add_event_cb(slider, slider_event, LV_EVENT_ALL, *output);
     return slider;
@@ -934,6 +1034,9 @@ void return_to_menu(lv_event_t*) { render_page(Page::Settings); }
 
 void render_page(Page target)
 {
+    if (page == Page::Settings && settings_list)
+        settings_offset = lv_obj_get_scroll_y(settings_list);
+    settings_list = nullptr;
     page = target;
     set_overlay_face(false);
     network_name = network_text = wifi_switch = ble_status = nullptr;
@@ -941,23 +1044,41 @@ void render_page(Page target)
     lv_obj_remove_flag(settings, LV_OBJ_FLAG_HIDDEN);
     last_second = UINT32_MAX;
     if (target == Page::Settings) {
-        ui::heading(settings, "设置", [](lv_event_t*) { shell_close_settings(); });
-        auto* rows = ui::menu_list(settings);
-        const char* names[] = {"Wi-Fi", "Bluetooth", "屏幕", "声音", "系统信息", "表盘样式", "手机配置", "自动返回 / 关机"};
+        round_ui::heading(settings, "设置", [](lv_event_t*) { shell_close_settings(); });
+        auto* rows = settings_list = round_ui::list(settings);
+        panel(settings, 209, 14, 48, 5, 0x484848, 3);
+        lv_obj_set_y(lv_obj_get_child(settings, 0), 32);
+        text(settings, "设备与系统", 168, 66, 130, &toolbox_misans_16, round_ui::muted);
+        const char* names[] = {"Wi-Fi", "蓝牙", "屏幕", "声音", "系统信息", "表盘样式", "手机配置", "自动返回 / 关机"};
         const lv_image_dsc_t* symbols[] = {&toolbox_icon_wifi_28, &toolbox_icon_ble_28, &toolbox_icon_sun_28, &toolbox_icon_sound_28, &toolbox_icon_box_28, &toolbox_icon_clock_28, &toolbox_icon_phone_28, &toolbox_icon_power_28};
         const Page pages[] = {Page::Wifi, Page::Ble, Page::Display, Page::Sound, Page::Info, Page::Faces, Page::Phone, Page::Power};
+        const auto network = GetHAL().getWifiStatus();
+        const auto wifi = network.connected ? network.ssid + " · 已连接" : network.enabled ? "正在连接" : "已关闭";
+        char light[32], sound[32];
+        snprintf(light, sizeof(light), "亮度 %d%%", int(GetHAL().getBackLightBrightness()));
+        snprintf(sound, sizeof(sound), "音量 %d%%", int(GetHAL().getSpeakerVolume()));
+        char timeout[40];
+        snprintf(timeout, sizeof(timeout), "%d 秒 · %d 分钟", home_seconds.load(), power_seconds / 60);
+        const char* details[] = {wifi.c_str(), ble_enabled() ? "BLE 已开启" : "BLE 已关闭", light, sound,
+                                 "ToolBox OS 1.2", analog ? "指针表盘" : "数字表盘",
+                                 network.configMode ? "配置热点已开启" : "配置热点", home_seconds ? timeout : "永不"};
+        const uint32_t colors[] = {round_ui::blue, round_ui::purple, round_ui::amber, round_ui::teal,
+                                   0xf5a9d0, 0x77deea, 0xa5d778, 0xff897d};
         for (int index = 0; index < 8; ++index) {
-            auto* row = ui::menu_row(rows, names[index], 0, index * ui::menu_pitch, nullptr, symbols[index], true).object;
+            auto* row = round_ui::row(rows, index, names[index], details[index], symbols[index], colors[index], true);
             lv_obj_add_event_cb(row, [](lv_event_t* event) {
                 render_page(static_cast<Page>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(static_cast<lv_obj_t*>(lv_event_get_target(event))))));
             }, LV_EVENT_CLICKED, nullptr);
             lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(pages[index])));
         }
-        ui::cache_scroll_rows(rows);
+        if (settings_offset) {
+            lv_obj_update_layout(rows);
+            lv_obj_scroll_to_y(rows, settings_offset, LV_ANIM_OFF);
+        }
         return;
     }
-    const char* title = target == Page::Wifi ? "Wi-Fi" : target == Page::Ap ? "连接手机" : target == Page::Faces ? "表盘样式" : target == Page::Ble ? "Bluetooth" : target == Page::Display ? "屏幕" : target == Page::Sound ? "声音" : "系统信息";
-    ui::heading(settings, target == Page::Power ? "自动返回 / 关机" : target == Page::Phone ? "手机配置" : title, return_to_menu);
+    const char* title = target == Page::Wifi ? "Wi-Fi" : target == Page::Ap ? "连接手机" : target == Page::Faces ? "表盘样式" : target == Page::Ble ? "蓝牙" : target == Page::Display ? "屏幕" : target == Page::Sound ? "声音" : "系统信息";
+    round_ui::heading(settings, target == Page::Power ? "电源策略" : target == Page::Phone ? "手机配置" : title, return_to_menu);
     if (target == Page::Power) {
         text(settings, "返回主页时长", 69, 145, 328, &toolbox_misans_23);
         auto* home = lv_dropdown_create(settings);
@@ -976,13 +1097,13 @@ void render_page(Page target)
         lv_obj_set_state(power, LV_STATE_DISABLED, !home_seconds);
         for (auto* dropdown : {home, power}) {
             lv_obj_set_style_text_font(dropdown, &toolbox_misans_20, 0);
-            lv_obj_set_style_text_color(dropdown, lv_color_hex(0xf3f6fc), 0);
-            lv_obj_set_style_bg_color(dropdown, lv_color_hex(0x181d25), 0);
+            lv_obj_set_style_text_color(dropdown, lv_color_hex(0xffffff), 0);
+            lv_obj_set_style_bg_color(dropdown, lv_color_hex(0x202020), 0);
             lv_obj_set_style_bg_opa(dropdown, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(dropdown, 22, 0);
             lv_obj_set_style_pad_hor(dropdown, 20, 0);
             lv_obj_set_style_pad_ver(dropdown, 13, 0);
-            lv_obj_set_style_bg_color(dropdown, lv_color_hex(0x283950), LV_STATE_PRESSED);
+            lv_obj_set_style_bg_color(dropdown, lv_color_hex(0x303030), LV_STATE_PRESSED);
             lv_obj_set_style_opa(dropdown, LV_OPA_40, LV_STATE_DISABLED);
             lv_dropdown_set_symbol(dropdown, LV_SYMBOL_DOWN);
             lv_obj_set_style_text_font(dropdown, LV_FONT_DEFAULT, LV_PART_INDICATOR);
@@ -990,16 +1111,16 @@ void render_page(Page target)
             auto* list = lv_dropdown_get_list(dropdown);
             lv_obj_remove_style_all(list);
             lv_obj_set_style_text_font(list, &toolbox_misans_20, 0);
-            lv_obj_set_style_text_color(list, lv_color_hex(0xf3f6fc), 0);
-            lv_obj_set_style_bg_color(list, lv_color_hex(0x202631), 0);
+            lv_obj_set_style_text_color(list, lv_color_hex(0xffffff), 0);
+            lv_obj_set_style_bg_color(list, lv_color_hex(0x202020), 0);
             lv_obj_set_style_bg_opa(list, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(list, 20, 0);
             lv_obj_set_style_pad_all(list, 14, 0);
             lv_obj_set_style_text_line_space(list, 16, 0);
             lv_obj_set_style_max_height(list, 200, 0);
-            lv_obj_set_style_bg_color(list, lv_color_hex(0x344861), LV_PART_SELECTED | LV_STATE_CHECKED);
-            lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_SELECTED | LV_STATE_CHECKED);
-            lv_obj_set_style_text_color(list, lv_color_hex(accent), LV_PART_SELECTED | LV_STATE_CHECKED);
+            lv_obj_set_style_bg_color(list, lv_color_hex(0x404040), lv_style_selector_t(LV_PART_SELECTED) | LV_STATE_CHECKED);
+            lv_obj_set_style_bg_opa(list, LV_OPA_COVER, lv_style_selector_t(LV_PART_SELECTED) | LV_STATE_CHECKED);
+            lv_obj_set_style_text_color(list, lv_color_hex(accent), lv_style_selector_t(LV_PART_SELECTED) | LV_STATE_CHECKED);
             lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
         }
         lv_obj_add_event_cb(home, [](lv_event_t* e) {
@@ -1016,68 +1137,99 @@ void render_page(Page target)
         }, LV_EVENT_VALUE_CHANGED, nullptr);
         return;
     }
-    if (target == Page::Phone) {
-        text(settings, "开启手机配置", 69, 160, 240, &toolbox_misans_23);
-        auto* toggle = lv_switch_create(settings);
-        lv_obj_set_pos(toggle, 320, 160);
-        lv_obj_set_state(toggle, LV_STATE_CHECKED, GetHAL().getWifiStatus().configMode);
-        lv_obj_add_event_cb(toggle, [](lv_event_t* e) {
-            desired_provision = lv_obj_has_state(static_cast<lv_obj_t*>(lv_event_get_target(e)), LV_STATE_CHECKED);
-            pending_provision = true;
-        }, LV_EVENT_VALUE_CHANGED, nullptr);
-        text(settings, "打开配置热点\n已保存的 Wi-Fi 配置会保留", 69, 235, 328, &toolbox_misans_20);
-        return;
-    }
-    if (target == Page::Wifi || target == Page::Ble) {
-        auto* row = panel(settings, 69, ui::content_top, 328, 62, 0x181d25, 22);
-        auto* content = ui::row(row, 19, 0, 290, 62);
-        auto* name = ui::row_text(content, target == Page::Wifi ? "Wi-Fi" : "BLE", &toolbox_misans_23);
-        lv_obj_set_flex_grow(name, 1);
-        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, 0);
-        auto* toggle = lv_switch_create(content);
+    if (target == Page::Wifi || target == Page::Ble || target == Page::Phone) {
+        const bool wifi = target == Page::Wifi, phone = target == Page::Phone;
+        const bool active = wifi ? GetHAL().isWifiEnabled() :
+                            phone ? GetHAL().getWifiStatus().configMode : ble_enabled();
+        auto* list = round_ui::list(settings);
+        auto* row = round_ui::row(list, 0, wifi ? "Wi-Fi" : phone ? "手机配置" : "BLE",
+                                  active ? "已开启" : "已关闭", wifi ? &toolbox_icon_wifi_28 :
+                                  phone ? &toolbox_icon_phone_28 : &toolbox_icon_ble_28);
+        auto* toggle = lv_switch_create(row);
         lv_obj_set_size(toggle, 56, 32);
-        lv_obj_set_style_bg_color(toggle, lv_color_hex(0x7eaff4), LV_PART_INDICATOR | LV_STATE_CHECKED);
-        lv_obj_set_state(toggle, LV_STATE_CHECKED, target == Page::Wifi ? GetHAL().isWifiEnabled() : ble_enabled());
+        lv_obj_align(toggle, LV_ALIGN_RIGHT_MID, -24, 0);
+        lv_obj_set_style_bg_color(toggle, lv_color_hex(0x484848), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(toggle, lv_color_hex(round_ui::blue), lv_style_selector_t(LV_PART_INDICATOR) | LV_STATE_CHECKED);
+        lv_obj_set_state(toggle, LV_STATE_CHECKED, active);
         lv_obj_add_event_cb(toggle, [](lv_event_t* event) {
-            const bool enabled = lv_obj_has_state(static_cast<lv_obj_t*>(lv_event_get_target(event)), LV_STATE_CHECKED);
+            auto* sw = lv_event_get_current_target_obj(event);
+            const bool enabled = lv_obj_has_state(sw, LV_STATE_CHECKED);
+            ui::set_text(lv_obj_get_child(lv_obj_get_parent(sw), 1), enabled ? "已开启" : "已关闭");
             if (page == Page::Wifi) { desired_wifi = enabled; pending_wifi = true; }
+            else if (page == Page::Phone) { desired_provision = enabled; pending_provision = true; }
             else { desired_ble = enabled; pending_ble = true; }
         }, LV_EVENT_VALUE_CHANGED, nullptr);
-        if (target == Page::Ble) {
-            ble_status = text(settings, "", 83, 220, 300, &toolbox_misans_23, 0x98a4b7);
+        lv_obj_add_event_cb(row, [](lv_event_t* e) {
+            auto* sw = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+            lv_obj_set_state(sw, LV_STATE_CHECKED, !lv_obj_has_state(sw, LV_STATE_CHECKED));
+            lv_obj_send_event(sw, LV_EVENT_VALUE_CHANGED, nullptr);
+        }, LV_EVENT_CLICKED, toggle);
+        auto* status = round_ui::row(list, 1, wifi ? "未连接" : phone ? "配置热点" : "BLE",
+                                     wifi ? "开启后连接已保存网络" : phone ? "保留已保存的 Wi-Fi" : "低功耗蓝牙",
+                                     wifi ? &toolbox_icon_wifi_28 : &toolbox_icon_box_28, round_ui::purple);
+        lv_obj_remove_flag(status, LV_OBJ_FLAG_CLICKABLE);
+        if (phone) return;
+        if (!wifi) {
+            ble_status = lv_obj_get_child(status, 0);
             return;
         }
         wifi_switch = toggle;
-        auto* network = panel(settings, 69, 218, 328, 120, 0x181d25, 24);
-        network_name = text(network, "", 20, 16, 288, &toolbox_misans_23);
-        lv_label_set_long_mode(network_name, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_text_align(network_name, LV_TEXT_ALIGN_LEFT, 0);
-        network_text = text(network, "", 20, 54, 288, &toolbox_misans_20, 0xa8b7ca);
-        lv_obj_set_style_text_line_space(network_text, 8, 0);
-        lv_label_set_long_mode(network_text, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(network_text, 60);
-        lv_obj_set_style_text_align(network_text, LV_TEXT_ALIGN_LEFT, 0);
-        button(settings, "重新配网", 69, 354, 328, 52, [](lv_event_t*) {
+        network_name = lv_obj_get_child(status, 0);
+        network_text = lv_obj_get_child(status, 1);
+        lv_obj_set_width(network_name, 304);
+        lv_obj_set_width(network_text, 304);
+        auto* setup = button(settings, "重新配网", 0, 398, 466, 68, [](lv_event_t*) {
             if (GetHAL().getWifiStatus().configMode) render_page(Page::Ap);
             else { desired_provision = true; pending_provision = true; }
-        }, 0x283950);
+        }, round_ui::button, &toolbox_misans_semibold_23);
+        lv_obj_align(lv_obj_get_child(setup, 0), LV_ALIGN_TOP_MID, 0, 10);
     } else if (target == Page::Ap) {
-        text(settings, "手机连接以下热点", 66, 144, 334, &toolbox_misans_20);
-        auto* card = panel(settings, 66, 182, 334, 68, 0x181d25, 24);
-        network_name = text(card, "", 0, 20, 334, &toolbox_misans_23);
-        text(settings, "在浏览器打开", 66, 269, 334, &toolbox_misans_20);
-        network_text = text(settings, "", 66, 301, 334, &toolbox_misans_20, accent);
-        button(settings, "退出配网", 151, 346, 164, 52, [](lv_event_t*) {
+        auto* list = round_ui::list(settings);
+        const auto ap = GetHAL().getWifiStatus();
+        auto* ssid = round_ui::row(list, 0, ap.apSsid.c_str(), "手机连接此热点", &toolbox_icon_wifi_28);
+        auto* url = round_ui::row(list, 1, ap.apUrl.c_str(), "在手机浏览器打开", &toolbox_icon_phone_28, round_ui::purple);
+        network_name = lv_obj_get_child(ssid, 0);
+        network_text = lv_obj_get_child(url, 0);
+        lv_obj_set_width(network_name, 300);
+        lv_obj_set_width(network_text, 300);
+        auto* leave = button(settings, "退出配网", 0, 398, 466, 68, [](lv_event_t*) {
             desired_provision = false; pending_provision = true;
-        }, 0x283950);
+        }, round_ui::button, &toolbox_misans_semibold_23);
+        lv_obj_align(lv_obj_get_child(leave, 0), LV_ALIGN_TOP_MID, 0, 10);
     } else if (target == Page::Faces) {
-        button(settings, "数字表盘", 69, ui::content_top, 328, 82, [](lv_event_t*) { set_analog(false); pending_face = true; render_page(Page::Settings); }, 0x181d25);
-        button(settings, "指针表盘", 69, 234, 328, 82, [](lv_event_t*) { set_analog(true); pending_face = true; render_page(Page::Settings); }, 0x181d25);
+        auto* faces = round_ui::list(settings);
+        for (int i = 0; i < 2; ++i) {
+            auto* face = round_ui::row(faces, i, i ? "指针表盘" : "数字表盘", i ? "模拟刻度" : "数字时间",
+                                       i ? &toolbox_icon_clock_28 : &toolbox_icon_timer_28,
+                                       i ? round_ui::purple : round_ui::blue);
+            if (i == int(analog))
+                lv_obj_align(icon(face, &toolbox_camera_check, 0, 0, round_ui::blue), LV_ALIGN_RIGHT_MID, -25, 0);
+            lv_obj_add_event_cb(face, [](lv_event_t* e) {
+                set_analog(lv_obj_get_index(lv_event_get_current_target_obj(e)) == 1);
+                pending_face = true;
+                render_page(Page::Settings);
+            }, LV_EVENT_CLICKED, nullptr);
+        }
     } else if (target == Page::Display || target == Page::Sound) {
         lv_obj_t* value;
-        slider_card(settings, target == Page::Display, 200, &value);
+        auto* slider = slider_card(settings, target == Page::Display, 173, &value);
+        for (int i = 0; i < 2; ++i) {
+            auto* step = button(settings, i ? "+" : "-", 134 + i*120, 278, 78, 78, [](lv_event_t* e) {
+                auto* b = lv_event_get_current_target_obj(e);
+                auto* s = static_cast<lv_obj_t*>(lv_obj_get_user_data(b));
+                lv_slider_set_value(s, lv_slider_get_value(s) + (lv_obj_get_x(b) > 233 ? 5 : -5), LV_ANIM_OFF);
+                lv_obj_send_event(s, LV_EVENT_VALUE_CHANGED, nullptr);
+                lv_obj_send_event(s, LV_EVENT_RELEASED, nullptr);
+            }, round_ui::button, &toolbox_misans_26);
+            lv_obj_set_user_data(step, slider);
+            round_ui::pill(step);
+        }
     } else {
-        text(settings, "ToolBox OS 1.2\nM5Stack StopWatch\nESP32-S3", 69, 150, 328, &toolbox_misans_23);
+        auto* info = round_ui::list(settings);
+        round_ui::row(info, 0, "ToolBox OS", "版本 1.2.0", &toolbox_icon_box_28);
+        auto* device = round_ui::row(info, 1, "M5Stack StopWatch", "ESP32-S3", &toolbox_icon_timer_28, round_ui::purple);
+        lv_obj_set_width(lv_obj_get_child(device, 0), 300);
+        round_ui::row(info, 2, "AMOLED", "466 × 466", &toolbox_icon_sun_28, round_ui::amber);
     }
 }
 }
@@ -1100,52 +1252,75 @@ void shell_init()
     lv_obj_set_style_bg_opa(overlay, LV_OPA_TRANSP, 0);
     lv_obj_add_event_cb(overlay, draw_overlay_face, LV_EVENT_DRAW_MAIN, nullptr);
     lv_obj_add_flag(overlay, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN));
-    clock_panel = panel(overlay, 113, 0, 240, 132, 0x202936, 44);
+    clock_panel = panel(overlay, 113, 0, 240, 132, 0x202020, 44);
     // Square top corners retain the hanging-tab shape of the prototype.
-    panel(clock_panel, 0, 0, 240, 44, 0x202936);
-    clock_time = text(clock_panel, "", 0, 26, 240, &toolbox_misans_semibold_36, 0xc3ddff);
-    auto* clock_row = ui::row(clock_panel, 0, 77, 240, 28, 8);
+    panel(clock_panel, 0, 0, 240, 44, 0x202020);
+    // Only cache the opaque center. The two rounded corners must still
+    // composite against the actual app behind the hanging tab.
+    clock_content = panel(clock_panel, 44, 0, 152, 110, 0x202020);
+    lv_obj_add_event_cb(clock_content, draw_sheet, LV_EVENT_DRAW_MAIN_BEGIN, nullptr);
+    clock_time = text(clock_content, "", 0, 26, 152, &toolbox_misans_semibold_36, 0xc3ddff);
+    auto* clock_row = ui::row(clock_content, 0, 77, 152, 28, 8);
     clock_battery_icon = ui::battery(clock_row, 0xc3ddff, 0xafe4ca);
     clock_battery = ui::row_text(clock_row, "82%", &toolbox_misans_20, 0xc3ddff);
     controls = panel(overlay, 0, 0, 466, 466);
-    control_time = text(controls, "", 123, 45, 220, &toolbox_misans_24);
-    wifi_button = button(controls, "Wi-Fi", 84, 96, 142, 86, [](lv_event_t*) {
+    control_time = text(controls, "", 123, 29, 220, &toolbox_misans_semibold_36, round_ui::ink);
+    wifi_button = ui::row(controls, 56, 91, 354, 78, 14);
+    lv_obj_add_flag(wifi_button, LV_OBJ_FLAG_CLICKABLE);
+    round_ui::pill(wifi_button);
+    lv_obj_set_style_pad_hor(wifi_button, 28, 0);
+    lv_obj_set_style_bg_opa(wifi_button, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(wifi_button, lv_color_hex(round_ui::card), 0);
+    wifi_icon = icon(wifi_button, &toolbox_icon_wifi_28, 0, 0);
+    auto* caption = ui::row_text(wifi_button, "Wi-Fi", &toolbox_misans_26);
+    lv_obj_set_flex_grow(caption, 1);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_LEFT, 0);
+    wifi_indicator = lv_switch_create(wifi_button);
+    lv_obj_set_size(wifi_indicator, 62, 36);
+    lv_obj_remove_flag(wifi_indicator, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(wifi_indicator, lv_color_hex(0x484848), 0);
+    lv_obj_set_style_bg_color(wifi_indicator, lv_color_hex(0x418cf5), lv_style_selector_t(LV_PART_INDICATOR) | LV_STATE_CHECKED);
+    lv_obj_add_event_cb(wifi_button, [](lv_event_t*) {
         desired_wifi = pending_wifi ? !desired_wifi : !GetHAL().isWifiEnabled(); pending_wifi = true;
-    }, accent, &toolbox_misans_18);
-    ble_button = button(controls, "BLE", 240, 96, 142, 86, [](lv_event_t*) {
-        desired_ble = pending_ble ? !desired_ble : !ble_enabled(); pending_ble = true;
-    }, 0x202631, &toolbox_misans_18);
-    for (auto* tile : {wifi_button, ble_button}) {
-        lv_obj_add_flag(lv_obj_get_child(tile, 0), LV_OBJ_FLAG_HIDDEN);
-        auto* content = ui::row(tile, 0, 0, 142, 86, 12);
-        icon(content, tile == wifi_button ? &toolbox_icon_wifi_28 : &toolbox_icon_ble_28, 0, 0);
-        ui::row_text(content, tile == wifi_button ? "Wi-Fi" : "BLE", &toolbox_misans_18);
-        lv_obj_set_style_radius(tile, 28, 0);
-    }
-    brightness = slider_card(controls, true, 199, &brightness_value);
-    volume = slider_card(controls, false, 278, &volume_value);
-    auto* bottom = ui::row(controls, 0, 354, 466, 52, 15);
+    }, LV_EVENT_CLICKED, nullptr);
+    brightness = slider_card(controls, true, 182, &brightness_value);
+    volume = slider_card(controls, false, 275, &volume_value);
+    auto* bottom = ui::row(controls, 0, 373, 466, 52, 15);
     control_battery_icon = ui::battery(bottom);
     control_battery = ui::row_text(bottom, "82%", &toolbox_misans_22);
-    icon_button(bottom, &toolbox_icon_settings_28, 0, 0, 58, 52, [](lv_event_t*) {
+    round_ui::pill(icon_button(bottom, &toolbox_icon_settings_28, 0, 0, 58, 52, [](lv_event_t*) {
         show_overlay(0); shell_open_settings();
-    });
+    }, round_ui::button));
     controls_motion = panel(overlay, 0, 0, 466, 466);
     lv_obj_add_flag(controls_motion, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(controls_motion, draw_control_sheet, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_add_event_cb(controls_motion, draw_sheet, LV_EVENT_DRAW_MAIN_BEGIN, nullptr);
     lv_display_add_event_cb(lv_display_get_default(), capture_control_center, LV_EVENT_FLUSH_START, nullptr);
     lv_timer_create(tick, 20, nullptr);
 }
 
 void shell_open_settings(std::function<void()> on_close)
 {
-    if (page == Page::None) settings_closed = std::move(on_close);
+    if (page == Page::None) {
+        settings_offset = 0;
+        settings_closed = std::move(on_close);
+    }
     render_page(Page::Settings);
+}
+
+void shell_scroll_settings(int direction)
+{
+    if (page != Page::Settings || !settings_list || overlay_level || overlay_closing) return;
+    shell_note_activity();
+    lv_point_t end;
+    lv_obj_get_scroll_end(settings_list, &end);
+    lv_obj_scroll_to_y(settings_list, end.y + direction * round_ui::pitch, LV_ANIM_ON);
 }
 
 void shell_close_settings()
 {
     if (page == Page::None && lv_obj_has_flag(settings, LV_OBJ_FLAG_HIDDEN)) return;
+    settings_list = nullptr;
+    lv_obj_clean(settings);
     page = Page::None;
     last_second = UINT32_MAX;
     network_text = ble_status = wifi_switch = nullptr;
@@ -1272,6 +1447,9 @@ void shell_dismiss_touch_overlays()
     if (settings) shell_close_settings();
 }
 
+const ShellTap* shell_current_top_tap() { return current_top_tap; }
+void shell_set_top_tap_target(lv_obj_t* target) { top_tap_target = target; }
+
 bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
 {
     if (pressed) shell_note_activity();
@@ -1286,11 +1464,14 @@ bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
         pull_motion.reset(y, now);
         start_x = last_x = x;
         start_y = last_y = y;
+        top_tap_moved = false;
+        top_tap_down = now;
         captured = (shell_is_locked() && page == Page::None && overlay_level == 0) || y < 64 || overlay_level == 1;
     }
     if (pressed) {
         last_x = x;
         last_y = y;
+        top_tap_moved |= start_y < 64 && (std::abs(x - start_x) > 6 || std::abs(y - start_y) > 6);
         if (shell_is_locked() && page == Page::None && overlay_level == 0) {
             if (start_y - y > 6 && start_y - y > std::abs(x - start_x)) unlock_dragging = true;
             if (unlock_dragging) {
@@ -1319,8 +1500,7 @@ bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
         }
         if (pull_dragging) {
             pull_motion.sample(y, now);
-            const int progress = std::clamp(pull_closing ? start_y - y : y - start_y, 0, pull_height);
-            const int dragged_y = pull_closing ? -progress : progress - pull_height;
+            const int dragged_y = std::clamp(pull_origin + y - start_y, -pull_height, 0);
             if (draw) move_surface(pull_surface, dragged_y);
         }
     }
@@ -1328,15 +1508,17 @@ bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
     if (!pressed && was_pressed && !settling) {
         const int previous_level = overlay_level;
         if (pull_dragging) {
-            const int dy_total = last_y - start_y;
+            const int sheet_y = std::clamp(pull_origin + last_y - start_y, -pull_height, 0);
+            // A queued release may follow a coalesced move that never drew.
+            move_surface(pull_surface, sheet_y);
             if ((now - pull_motion.tick) > 100) pull_motion.velocity = 0;
             // The tracker reports upward motion as positive.
             const bool flick_open = pull_motion.velocity <= -0.30f;
             const bool flick_close = pull_motion.velocity >= 0.30f;
             int target_level = overlay_level;
             if (pull_closing) {
-                if (flick_close || -dy_total > pull_height / 2) target_level = 0;
-            } else if (flick_open || dy_total > pull_height / 2) {
+                if (flick_close || -sheet_y > pull_height / 2) target_level = 0;
+            } else if (flick_open || -sheet_y < pull_height / 2) {
                 target_level = std::min(2, overlay_level + 1);
             }
             settle_pull(target_level);
@@ -1346,6 +1528,26 @@ bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
             if (std::abs(dy) > std::abs(last_x - start_x)) {
                 if (dy > 45 && (start_y < 64 || overlay_level == 1)) show_overlay(std::min(2, overlay_level + 1));
                 else if (dy < -45 && overlay_level) show_overlay(0);
+            }
+            // The shell owns the top 64 px until it can distinguish a tap from a pull.
+            // Resolve marked header controls on release so a redraw cannot leave a stale pointer.
+            if (!top_tap_moved && start_y < 64 && previous_level == 0 && overlay_level == 0 &&
+                (page != Page::None || (!top_tap_target && !shell_is_locked()))) {
+                lv_point_t point{start_x, start_y};
+                auto* button = lv_indev_search_obj(page == Page::None ? lv_screen_active() : settings, &point);
+                if (button && lv_obj_has_flag(button, round_ui::header_control) && !lv_obj_has_state(button, LV_STATE_DISABLED))
+                    lv_obj_send_event(button, LV_EVENT_CLICKED, nullptr);
+            } else if (top_tap_target && !top_tap_moved && start_y < 64 && overlay_level == 0 &&
+                page == Page::None && !shell_is_locked() &&
+                lv_obj_has_flag(top_tap_target, LV_OBJ_FLAG_CLICKABLE)) {
+                lv_area_t hit;
+                lv_obj_get_coords(top_tap_target, &hit);
+                if (start_x >= hit.x1 && start_x <= hit.x2 && start_y >= hit.y1 && start_y <= hit.y2) {
+                    const ShellTap tap{start_x, start_y, top_tap_down, now};
+                    current_top_tap = &tap;
+                    lv_obj_send_event(top_tap_target, LV_EVENT_CLICKED, nullptr);
+                    current_top_tap = nullptr;
+                }
             }
         }
         if (shell_is_locked() && previous_level == 0 && unlock_dragging) {
@@ -1364,5 +1566,3 @@ bool shell_touch(bool pressed, int x, int y, uint32_t sample_tick, bool draw)
     return consume;
 }
 }
-
-

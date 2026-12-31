@@ -10,12 +10,18 @@ names = {'boot': '启动画面', 'home': '数字表盘', 'analog': '指针表盘
          'wifi': 'Wi-Fi 设置', 'ap': 'AP 配网', 'faces': '表盘样式', 'stopwatch': '秒表', 'stopwatch-records': '计圈记录',
          'camera-scan': '选择相机', 'camera-modes': '遥控模式', 'camera-photo': '拍照遥控', 'camera-movie': '录像遥控'}
 if '--lighting' in sys.argv:
-    output = root / 'output/lighting-preview'
+    output = root / 'output/lighting-v25'
     output.mkdir(parents=True, exist_ok=True)
-    names = {'lighting-drawer': '灯光控制 · 应用抽屉', 'lighting-fixtures': '灯具列表', 'lighting-brands': '选择品牌',
-             'lighting-scan': '发现灯具 · 桌面模拟', 'lighting-inkee': '影器 · 广播与配对',
-             'lighting-yongnuo': '永诺 · 0.1% 与 CH', 'lighting-sidus': 'amaran P60c · 色温与 G/M',
-             'lighting-fixed': 'amaran 100d · 固定色温', 'lighting-hsi': 'HSI · 度数符号'}
+    names = {f'lighting-{k}': v for k, v in {
+        'broadcast':'广播','pair':'影器添加','bridge':'网桥','address':'地址设置','confirm':'配网确认','delete':'删除确认',
+        'count-1':'单灯','count-3':'三灯','count-6':'六灯',
+        'open':'加载等待','exit':'退出等待',
+        'pending':'先保存','bind':'绑定灯位',
+        'long':'长型号','fixed':'固定色温',
+        'empty':'初次打开','home':'灯光台','last':'滚动末尾','cct':'色温','hsi':'彩色','rgb':'RGB',
+        'fx':'灯效','select':'目标选择','all':'全部灯具','group':'灯具编组','grouped':'分组列表',
+        'groupctl':'单组控制','scan':'附近 · 桌面模拟','options':'设备详情','drawer':'应用抽屉',
+    }.items()}
 elif '--sony-stage8' in sys.argv:
     output = root / 'ui-preview/sony-camera/lvgl-stage8'
     output.mkdir(parents=True, exist_ok=True)
@@ -70,11 +76,12 @@ elif '--sony-v4' in sys.argv:
              'sony-v4-console': '高级控制台', 'sony-v4-feedback': '反馈设置',
              'sony-v4-failed': '连接失败'}
     names = {key: value + ' · 桌面模拟' for key, value in names.items()}
+build = sys.argv[sys.argv.index('--build')+1] if '--build' in sys.argv else 'build-ui-render'
 font = ImageFont.truetype(str(root / 'reference/MiSans/ttf/MiSans-Regular.ttf'), 20)
 sheet = Image.new('RGB', (1506, ((len(names) + 2) // 3) * 530), '#101216')
 draw = ImageDraw.Draw(sheet)
 for index, (name, caption) in enumerate(names.items()):
-    source = root / f'build-ui-render/images/{name}.bgra'
+    source = root / f'{build}/images/{name}.bgra'
     image = Image.frombytes('RGBA', (468, 466), source.read_bytes(), 'raw', 'BGRA').crop((1, 0, 467, 466))
     mask = Image.new('L', (466, 466))
     ImageDraw.Draw(mask).ellipse((0, 0, 465, 465), fill=255)
@@ -84,3 +91,13 @@ for index, (name, caption) in enumerate(names.items()):
     draw.text((x + 8, y + 10), caption, font=font, fill='#adb7c7')
     sheet.paste(image, (x, y + 44), image)
 sheet.save(output / 'overview.png')
+
+if '--lighting' in sys.argv:
+    frames = []
+    for i in range(36):
+        raw = (root / f'{build}/images/lighting-motion-{i}.bgra').read_bytes()
+        frame = Image.frombytes('RGBA', (468, 466), raw, 'raw', 'BGRA').crop((1, 0, 467, 466))
+        circle = Image.new('RGB', (466, 466), '#101216')
+        circle.paste(frame, (0, 0), mask)
+        frames.append(circle)
+    frames[0].save(output / 'scroll.gif', save_all=True, append_images=frames[1:], duration=30, loop=0)

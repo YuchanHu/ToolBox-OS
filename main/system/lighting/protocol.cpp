@@ -8,15 +8,33 @@
 
 namespace toolbox::lighting {
 namespace {
-uint8_t lo(unsigned x) { return x & 255; }
-uint8_t hi(unsigned x) { return (x >> 8) & 255; }
-int limit(int x, int low, int high) { return std::clamp(x, low, high); }
-int pct(const State &s) { return limit((s.brightness + 5) / 10, 0, 100); }
-int kelvin(const Capability &c, const State &s) { return limit(s.kelvin, c.min_kelvin, c.max_kelvin); }
-int tint(const Capability &c, const State &s) { return limit(s.tint, c.min_tint, c.max_tint); }
-int saturation(const State &s) { return limit(s.saturation, 0, 100); }
-int hue(const State &s) { return s.hue % 360; }
-bool color(const Capability &c, const State &s) { return c.hsi && (s.mode == Mode::Hsi || !c.cct); }
+uint8_t lo(unsigned x) {
+    return x & 255;
+}
+uint8_t hi(unsigned x) {
+    return (x >> 8) & 255;
+}
+int limit(int x, int low, int high) {
+    return std::clamp(x, low, high);
+}
+int pct(const State &s) {
+    return limit((s.brightness + 5) / 10, 0, 100);
+}
+int kelvin(const Capability &c, const State &s) {
+    return limit(s.kelvin, c.min_kelvin, c.max_kelvin);
+}
+int tint(const Capability &c, const State &s) {
+    return limit(s.tint, c.min_tint, c.max_tint);
+}
+int saturation(const State &s) {
+    return limit(s.saturation, 0, 100);
+}
+int hue(const State &s) {
+    return s.hue % 360;
+}
+bool color(const Capability &c, const State &s) {
+    return c.hsi && (s.mode == Mode::Hsi || !c.cct);
+}
 unsigned sum(const Bytes &b, size_t start = 0, size_t end = SIZE_MAX) {
     unsigned n = 0;
     for (size_t i = start; i < std::min(end, b.size()); ++i)
@@ -38,8 +56,12 @@ std::string compact(std::string_view v) {
             result += std::toupper(c);
     return result;
 }
-bool begins(const std::string &a, std::string_view b) { return a.compare(0, b.size(), b) == 0; }
-bool has(const std::string &a, std::string_view b) { return a.find(b) != std::string::npos; }
+bool begins(const std::string &a, std::string_view b) {
+    return a.compare(0, b.size(), b) == 0;
+}
+bool has(const std::string &a, std::string_view b) {
+    return a.find(b) != std::string::npos;
+}
 struct YnProduct {
     uint16_t code;
     const char *name;
@@ -50,12 +72,14 @@ struct YnProduct {
     uint16_t min_kelvin = 2000;
     uint16_t max_kelvin = 10000;
 };
-constexpr YnProduct yn_products[] = {
-    {287, "YNPAD100RGB", true}, {1044, "YNLUX100RGB", true}, {1051, "YNLUX300RGB", true},
-    {1053, "YN150ULTRARGB", true}, {247, "YN360IV", false}, {244, "P360PROMAX", false},
-    {235, "YN360MINI", false, true, false, false, 2500, 7500},
-    {1052, "YN150ULTRABI", true, false, false, false, 2700, 6500}
-};
+constexpr YnProduct yn_products[] = {{287, "YNPAD100RGB", true},
+                                     {1044, "YNLUX100RGB", true},
+                                     {1051, "YNLUX300RGB", true},
+                                     {1053, "YN150ULTRARGB", true},
+                                     {247, "YN360IV", false},
+                                     {244, "P360PROMAX", false},
+                                     {235, "YN360MINI", false, true, false, false, 2500, 7500},
+                                     {1052, "YN150ULTRABI", true, false, false, false, 2700, 6500}};
 const YnProduct *yn_product(const std::string &name, uint16_t code) {
     for (const auto &product : yn_products)
         if (product.code == code)
@@ -65,9 +89,15 @@ const YnProduct *yn_product(const std::string &name, uint16_t code) {
             return &product;
     return nullptr;
 }
-bool changed(const State *p, const State &s) { return !p || !p->power || p->mode != s.mode; }
-bool turn_on(const State *p) { return !p || !p->power; }
-bool turn_off(const State *p) { return !p || p->power; }
+bool changed(const State *p, const State &s) {
+    return !p || !p->power || p->mode != s.mode;
+}
+bool turn_on(const State *p) {
+    return !p || !p->power;
+}
+bool turn_off(const State *p) {
+    return !p || p->power;
+}
 Bytes sidus(uint8_t cmd) {
     Bytes d(10, 0);
     d[9] = cmd;
@@ -249,7 +279,9 @@ YnStatus yn_status(const uint8_t *d, size_t n) {
         return {d[2], 0, true};
     return {};
 }
-Frames yn_query() { return {{0xae, 0x22, 4, 0x56}, {0xae, 0x33, 0, 0, 0, 0x56}}; }
+Frames yn_query() {
+    return {{0xae, 0x22, 4, 0x56}, {0xae, 0x33, 0, 0, 0, 0x56}};
+}
 Frames yn_control(YnVariant v, uint8_t ch, const Capability &c, const State &s, const State *p) {
     const bool classic = v == YnVariant::Classic360,
                old = classic || v == YnVariant::Legacy || v == YnVariant::LegacyRgb;
@@ -325,7 +357,31 @@ MeshFrames sidus_control(const Capability &c, const State &s, const State *p) {
     auto settings = [&](const State &state) {
         int b = limit(state.brightness, 0, 1000), ib = (b & 3) << 6;
         Bytes d;
-        if (color(c, state)) {
+        if (state.mode == Mode::Rgb && c.hsi) {
+            d = sidus(0x84);
+            d[1] = 1 | ((b & 15) << 4);
+            d[2] = b >> 4;
+            d[5] = (state.rgb[2] & 63) << 2;
+            d[6] = (state.rgb[2] >> 6) | ((state.rgb[1] & 15) << 4);
+            d[7] = (state.rgb[1] >> 4) | ((state.rgb[0] & 3) << 6);
+            d[8] = state.rgb[0] >> 2;
+            return sidus_finish(d);
+        } else if (state.mode == Mode::Fx && state.effect >= 1 && state.effect <= 4) {
+            d = sidus(0x87);
+            constexpr uint8_t ids[] = {0, 14, 8, 2, 3};
+            uint64_t preset = uint64_t(5) << 50;
+            if (state.effect == 2)
+                preset = (uint64_t(5) << 24) | (uint64_t(2) << 28) | (uint64_t(100) << 30) |
+                         (uint64_t(5) << 56) | (uint64_t(1) << 60);
+            if (state.effect == 3)
+                preset |=
+                    (uint64_t(5) << 27) | (uint64_t(2) << 31) | (uint64_t(10) << 33) | (uint64_t(560) << 40);
+            preset |= (uint64_t(b) << (state.effect == 2 ? 46 : 54)) | 256;
+            for (int i = 1; i < 8; i++)
+                d[i] = preset >> (i * 8);
+            d[8] = ids[state.effect];
+            return sidus_finish(d);
+        } else if (color(c, state)) {
             int h = limit(state.hue, 0, 360), sa = saturation(state);
             d = sidus(0x81);
             d[5] = (sa & 3) << 6;
@@ -348,6 +404,11 @@ MeshFrames sidus_control(const Capability &c, const State &s, const State *p) {
         d[8] = b >> 2;
         return sidus_finish(d);
     };
+    if (p && p->mode == Mode::Fx && s.mode != Mode::Fx) {
+        auto stop = sidus(0x87);
+        stop[8] = 15;
+        out.push_back(sidus_finish(stop));
+    }
     auto d = settings(s);
     if (turn_on(p) || settings(*p).payload != d.payload)
         out.push_back(std::move(d));
@@ -440,7 +501,9 @@ MeshFrames jinbei_control(const Capability &c, const State &s, const State *p) {
         out.push_back(jinbei(0x0f, {uint8_t(pct(s))}));
     return out;
 }
-Bytes ulanzi_query() { return ulanzi(0xa1, {0x30}); }
+Bytes ulanzi_query() {
+    return ulanzi(0xa1, {0x30});
+}
 Frames ulanzi_control(const Capability &c, const State &s, const State *p) {
     if (!s.power)
         return turn_off(p) ? Frames{ulanzi(0xa1, {1})} : Frames{};
@@ -472,8 +535,12 @@ Frames ulanzi_control(const Capability &c, const State &s, const State *p) {
         out.push_back(ulanzi(0xa2, {uint8_t(pct(s))}));
     return out;
 }
-Bytes zhiyun_query_id(uint16_t seq) { return zhiyun(seq, 0x2005, {}); }
-Bytes zhiyun_query_info(uint16_t seq) { return zhiyun(seq, 0x2003, {}); }
+Bytes zhiyun_query_id(uint16_t seq) {
+    return zhiyun(seq, 0x2005, {});
+}
+Bytes zhiyun_query_info(uint16_t seq) {
+    return zhiyun(seq, 0x2003, {});
+}
 Frames zhiyun_control(uint16_t target, uint16_t &seq, const State &s, const State *p) {
     if (target == 0xffff)
         return {};
@@ -542,5 +609,223 @@ Frames nanlite_usr_wrap(uint8_t &roll, const Bytes &data) {
 Frames nanlite_usr_join(uint8_t &roll, uint32_t elapsed) {
     return nanlite_usr_wrap(roll,
                             {0x20, 1, 0x64, hi(elapsed >> 16), lo(elapsed >> 16), hi(elapsed), lo(elapsed)});
+}
+} // namespace toolbox::lighting
+
+namespace toolbox::lighting {
+Bytes weeylite_frame(int channel, int group, const State &s, uint8_t serial) {
+    if (channel < 1 || channel > 19 || group < 0 || group > 5)
+        return {};
+    uint8_t m = s.mode == Mode::Hsi ? 1 : s.mode == Mode::Fx ? 2 : s.mode == Mode::Rgb ? 5 : 0;
+    uint8_t level = s.power ? pct(s) : 0;
+    Bytes b{2,
+            21,
+            239,
+            lo(channel * 8 + group + 1),
+            m,
+            0,
+            level,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            m,
+            2,
+            254,
+            lo(serial % 223),
+            level,
+            0,
+            10,
+            0,
+            110,
+            197};
+    if (!m)
+        b[5] = lo(limit((s.kelvin + 50) / 100, 25, 85));
+    if (m == 1) {
+        b[10] = hi(s.hue);
+        b[11] = lo(s.hue);
+        b[12] = s.saturation;
+    }
+    if (m == 5)
+        std::copy(s.rgb.begin(), s.rgb.end(), b.begin() + 7);
+    if (m == 2) {
+        b[5] = b[8] = lo(limit(s.effect, 1, 26) - 1);
+        b[7] = 2;
+    }
+    return b;
+}
+Frames direct_control(Brand brand, const State &s, const State *p, const Capability &caps) {
+    Frames out;
+    const int level = s.power ? pct(s) : 0;
+    bool power = !p || s.power != p->power;
+    if (brand == Brand::Neewer) {
+        auto emit = [&](int cmd, int arg) { out.push_back({0x78, lo(cmd), 1, lo(arg), lo(121 + cmd + arg)}); };
+        if (power)
+            emit(129, s.power ? 1 : 2);
+        if (s.power)
+            emit(130, level);
+    } else if (brand == Brand::Gvm) {
+        auto emit = [&](int cmd, int value) {
+            Bytes b{76, 84, 9, 0, 48, 87, 0, lo(cmd), 1, lo(value)};
+            auto crc = crc16(b, 0);
+            b.push_back(hi(crc));
+            b.push_back(lo(crc));
+            out.push_back(std::move(b));
+        };
+        if (power)
+            emit(0, s.power);
+        if (s.power) {
+            if (caps.hsi && s.mode == Mode::Hsi) {
+                emit(6, 2);
+                emit(4, (s.hue + 2) / 5);
+                emit(5, s.saturation);
+            } else if (caps.fx && s.mode == Mode::Fx) {
+                emit(6, 3);
+                emit(7, s.effect);
+            } else if (caps.cct) {
+                emit(6, 1);
+                emit(3, (kelvin(caps, s) + 50) / 100);
+            }
+            emit(2, level);
+        }
+    } else if (brand == Brand::Sidande) {
+        auto emit = [&](int cmd, int v) {
+            out.push_back({lo(cmd), lo(v), hi(v), 0, 0, lo(cmd ^ lo(v) ^ hi(v))});
+        };
+        emit(5, level);
+        if (s.power) {
+            bool hsi = s.mode == Mode::Hsi && caps.hsi;
+            emit(1, hsi);
+            if (hsi) {
+                emit(2, 2);
+                emit(3, s.saturation);
+            }
+            emit(2, 1);
+            emit(3, hsi ? s.hue : kelvin(caps, s));
+        }
+    }
+    return out;
+}
+MeshFrames smallrig_control(const State &s, const State *p) {
+    MeshFrames out;
+    auto emit = [&](int cmd, Bytes b) {
+        uint8_t x = 0;
+        for (auto v : b)
+            x ^= v;
+        b.insert(b.begin(), {lo(cmd), lo(b.size()), x});
+        out.push_back({0x24, std::move(b)});
+    };
+    if (!p || p->power != s.power)
+        emit(0x42, {lo(s.power ? 254 : 252), 0});
+    if (s.power) {
+        if (s.mode == Mode::Hsi)
+            emit(0x33, {hi(s.hue), lo(s.hue), s.saturation, lo(pct(s))});
+        else
+            emit(0x34, {hi(s.kelvin), lo(s.kelvin), lo(pct(s)), lo(5 * (10 + limit(s.tint, -10, 10)))});
+    }
+    return out;
+}
+Frames zhiyun_read(uint16_t target, uint16_t &seq) {
+    return {zhiyun(++seq, 0x1001, {lo(target), hi(target), 0, 0, 0, 0, 0}),
+            zhiyun(++seq, 0x1002, {lo(target), hi(target), 0, 0, 0})};
+}
+// Called only for complete, CRC-checked response bodies.
+bool zhiyun_report(const uint8_t *p, size_t n, uint16_t target, Report &r) {
+    if (n < 11 || target == 0xffff || p[0] != 1 || p[1] || p[5] != 16 || p[6] != lo(target) ||
+        p[7] != hi(target) || p[8])
+        return false;
+    if (n == 13 && p[4] == 1) {
+        float b;
+        memcpy(&b, p + 9, sizeof(b));
+        if (!std::isfinite(b) || b < 0 || b > 100)
+            return false;
+        r.value.brightness = std::lround(b * 10);
+        r.fields |= LevelField;
+        return true;
+    }
+    if (n == 11 && p[4] == 2) {
+        int k = p[9] + 256 * p[10];
+        if (k < 2700 || k > 6500)
+            return false;
+        r.value.kelvin = k;
+        r.fields |= KelvinField;
+        return true;
+    }
+    return false;
+}
+bool mesh_report(Brand brand, uint32_t op, const uint8_t *b, size_t n, Report &r, uint8_t sequence) {
+    State v;
+    uint8_t fields = LevelField;
+    if (brand == Brand::Lumin && (op == 0xc0ae86 || op == 0xc1ae86 || op == 0xcaae86)) {
+        if (n < 13 || b[0] != 10 || b[1] != 18 || b[7] > 1 ||
+            (std::accumulate(b, b + n - 2, 0u) & 65535u) != unsigned(b[n - 2] + 256 * b[n - 1]))
+            return false;
+        v.power = b[7];
+        fields |= PowerField;
+        v.brightness = b[9] + 256 * b[10];
+        if (b[8] == 1 && n >= 17) {
+            v.kelvin = b[12] + 256 * b[13];
+            if (v.kelvin >= 2700 && v.kelvin <= 6500)
+                fields |= KelvinField;
+        }
+    } else if (brand == Brand::Sidus && op == 0x26 && n == 10) {
+        if (lo(std::accumulate(b + 1, b + n, 0)) != b[0])
+            return false;
+        auto bits = [&](int bit, int count) {
+            int x = 0;
+            for (int i = 0; i < count; i++)
+                x |= ((b[(bit + i) / 8] >> ((bit + i) % 8)) & 1) << i;
+            return x;
+        };
+        fields |= PowerField;
+        v.power = b[1] & 1;
+        v.brightness = bits(b[9] == 4 ? 12 : 62, 10);
+        if (b[9] == 2) {
+            v.kelvin = 10 * (bits(52, 10) + bits(42, 1) * 1000);
+            if (v.kelvin >= 1000 && v.kelvin <= 20000)
+                fields |= KelvinField;
+            if (!bits(43, 1) && bits(45, 7) <= 20) {
+                v.tint = bits(45, 7) - 10;
+                fields |= TintField;
+            }
+        } else if (b[9] == 1) {
+            v.hue = bits(53, 9);
+            v.saturation = bits(46, 7);
+            if (v.hue <= 360 && v.saturation <= 100)
+                fields |= ColorField;
+        } else if (b[9] == 4) {
+            int red = bits(62, 10), green = bits(52, 10), blue = bits(42, 10);
+            if (std::max({red, green, blue}) <= 255) {
+                v.rgb = {lo(red), lo(green), lo(blue)};
+                fields |= RgbField;
+            }
+        } else
+            return false;
+    } else if (brand == Brand::NanliteMesh && op == 0xc11111 && n >= 8 && b[0] == (sequence & 7) && b[1] == 2) {
+        unsigned raw;
+        if (n == 8 && b[2] == 1 && b[3] == 1)
+            raw = b[4] * 256 + b[5];
+        else if (n >= 18 && n == size_t(14 + b[13]) && b[4] == 1 && b[5] == 1 && b[6] == 4 && b[7] == 3 &&
+                 b[8] == 1) {
+            raw = b[14] * 256 + b[15];
+            if (n >= 24 && b[16] == 2) {
+                v.kelvin = b[19] * 256 + b[20];
+                if (v.kelvin >= 2700 && v.kelvin <= 7500)
+                    fields |= KelvinField;
+            }
+        } else
+            return false;
+        if (raw > 100)
+            return false; // Only LT_100 is enabled.
+        v.brightness = raw * 10;
+    } else
+        return false;
+    if (v.brightness > 1000)
+        return false;
+    r.value = v;
+    r.fields = fields;
+    return true;
 }
 } // namespace toolbox::lighting

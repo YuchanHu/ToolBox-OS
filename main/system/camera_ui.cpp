@@ -1,3 +1,4 @@
+#include "round_ui.h"
 #include "camera_ui.h"
 #include <cstdio>
 #include <ctime>
@@ -20,35 +21,37 @@ CameraPage::CameraPage()
     lv_obj_set_style_arc_opa(ring_, LV_OPA_TRANSP, LV_PART_INDICATOR);
     lv_obj_remove_flag(ring_, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
 
-    auto* header = ui::row(root_, 0, 45, 466, 32, 8);
-    clock_ = ui::row_text(header, "", &toolbox_misans_20, 0x9daebd);
+    auto* header = ui::row(root_, 174, 44, 164, 32, 6);
+    clock_ = ui::row_text(header, "", &toolbox_misans_20, 0xb8b8b8);
     battery_ = ui::battery(header, 0xbdcbd8);
     battery_percent_ = ui::row_text(header, "", &toolbox_misans_20, 0xcbd6e0);
 
     title_ = ui::text(root_, "", 107, 91, 252, &toolbox_misans_26);
-    back_ = ui::icon_button(root_, &toolbox_camera_back, 61, 87, 42, 44, [](lv_event_t*) {}, 0x131d25);
-    lv_obj_set_style_image_recolor(lv_obj_get_child(back_, -1), lv_color_hex(0xb8c8d5), 0);
+    back_ = round_ui::back_button(root_);
     message_ = ui::text(root_, "", 45, 134, 376, &toolbox_misans_26);
-    detail_ = ui::text(root_, "", 55, 174, 356, &toolbox_misans_20, 0x9daebd);
-    hint_ = ui::text(root_, "", 68, 333, 330, &toolbox_misans_20, 0x9daebd);
+    detail_ = ui::text(root_, "", 55, 174, 356, &toolbox_misans_20, 0xb8b8b8);
+    hint_ = ui::text(root_, "", 68, 333, 330, &toolbox_misans_20, 0xb8b8b8);
     for (auto* label : {message_, detail_, hint_}) lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
 
-    devices_ = ui::menu_list(root_, 220, 126);
-    ui::cache_scroll_rows(devices_);
+    devices_ = round_ui::list(root_, 206);
+    lv_obj_set_height(devices_, 135);
+    // Keep the BLE status ring visible behind the device picker.
+    lv_obj_set_style_bg_opa(devices_, LV_OPA_TRANSP, 0);
 
-    modes_ = ui::panel(root_, 90, 221, 286, 150);
-    auto* photo = ui::button(modes_, "拍照遥控", 0, 0, 286, 65, [](lv_event_t*) {}, 0x151e27, &toolbox_misans_26);
-    auto* movie = ui::button(modes_, "录像遥控", 0, 77, 286, 65, [](lv_event_t*) {}, 0x151e27, &toolbox_misans_26);
-    ui::icon(photo, &toolbox_camera_photo_small, 19, 20, 0xafc1da);
-    ui::icon(movie, &toolbox_camera_movie, 19, 20, 0xafc1da);
-    ui::text(photo, "KEYA", 203, 21, 52, &toolbox_misans_18, 0x9daebd);
-    ui::text(movie, "KEYB", 203, 21, 52, &toolbox_misans_18, 0x9daebd);
-    for (auto* button : {photo, movie}) ui::icon(button, &toolbox_camera_right, 255, 22, 0x9daebd);
+    modes_ = ui::panel(root_, 62, 217, 342, 155);
+    auto* photo = ui::button(modes_, "拍照遥控", 0, 0, 342, 70, [](lv_event_t*) {}, 0x202020, &toolbox_misans_26);
+    auto* movie = ui::button(modes_, "录像遥控", 0, 77, 342, 70, [](lv_event_t*) {}, 0x202020, &toolbox_misans_26);
+    ui::icon(photo, &toolbox_camera_photo_small, 28, 23, 0x83c2ff);
+    ui::icon(movie, &toolbox_camera_movie, 28, 23, 0x83c2ff);
+    ui::text(photo, "KEYA", 243, 24, 52, &toolbox_misans_18, 0xb8b8b8);
+    ui::text(movie, "KEYB", 243, 24, 52, &toolbox_misans_18, 0xb8b8b8);
+    for (auto* button : {photo, movie}) ui::icon(button, &toolbox_camera_right, 302, 24, 0xb8b8b8);
 
     symbol_ = ui::icon(root_, &toolbox_camera_photo, 204, 225);
 
     time_ = ui::text(root_, "", 23, 215, 420, &toolbox_misans_65);
-    rescan_ = ui::button(root_, "重新扫描", 146, 363, 174, 49, [](lv_event_t*) {}, 0x16222b, &toolbox_misans_20);
+    rescan_ = ui::button(root_, "重新扫描", 146, 363, 174, 49, [](lv_event_t*) {}, 0x282828, &toolbox_misans_20);
+    for (auto* item : {photo, movie, rescan_}) round_ui::pill(item);
     const std::pair<lv_obj_t*, ActionType> buttons[] = {
         {back_, ActionType::Back}, {photo, ActionType::Photo}, {movie, ActionType::Movie}, {rescan_, ActionType::Rescan},
     };
@@ -101,7 +104,8 @@ void CameraPage::rebuild_devices(const camera::Status& status)
     lv_obj_clean(devices_);
     displayed_devices_ = status.devices;
     for (size_t index = 0; index < displayed_devices_.size(); ++index) {
-        auto* button = ui::menu_row(devices_, displayed_devices_[index].name.c_str(), 0, index * ui::menu_pitch).object;
+        auto* button = round_ui::row(devices_, index, displayed_devices_[index].name.c_str(), nullptr,
+                                     &toolbox_icon_ble_28, round_ui::teal, true);
         lv_obj_set_user_data(button, reinterpret_cast<void*>(index + 100));
         lv_obj_add_event_cb(button, event, LV_EVENT_CLICKED, this);
     }
@@ -164,10 +168,10 @@ void CameraPage::update(const camera::Status& status, Screen screen, uint32_t no
         {"发现附近相机",     0x448e9d, 0x91d2db},
         {"正在连接",         0x416cc7, 0xa0bcf7},
         {"等待配对确认",     0x925ac0, 0xcfaaef},
-        {"相机已连接",       0x697b95, 0xafc1da},
-        {"待拍照",           0x697b95, 0xafc1da},
+        {"相机已连接",       0x418cf5, 0x83c2ff},
+        {"待拍照",           0x418cf5, 0x83c2ff},
         {"正在发送快门",     0xb58432, 0xe7be7e},
-        {"快门指令已发送",   0x697b95, 0xafc1da},
+        {"快门指令已发送",   0x418cf5, 0x83c2ff},
         {"待录制",           0x3c965e, 0x91d4aa},
         {"等待开录确认",     0xb58432, 0xe7be7e},
         {"相机已停录",       0xb58432, 0xe7be7e},
@@ -198,7 +202,7 @@ void CameraPage::update(const camera::Status& status, Screen screen, uint32_t no
         lv_obj_set_flag(devices_, LV_OBJ_FLAG_HIDDEN, scene != Scene::Devices);
         lv_obj_set_flag(modes_, LV_OBJ_FLAG_HIDDEN, scene != Scene::Modes);
         lv_obj_set_flag(time_, LV_OBJ_FLAG_HIDDEN, !movie_page);
-        lv_obj_set_style_text_color(time_, lv_color_hex(recording ? 0xf2f5f8 : 0x9daebd), 0);
+        lv_obj_set_style_text_color(time_, lv_color_hex(recording ? 0xffffff : 0xb8b8b8), 0);
         lv_obj_set_flag(rescan_, LV_OBJ_FLAG_HIDDEN,
                        scene != Scene::Search && scene != Scene::Devices && scene != Scene::Reconnect &&
                        scene != Scene::Error && scene != Scene::BluetoothOff);

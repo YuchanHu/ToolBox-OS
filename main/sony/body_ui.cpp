@@ -8,8 +8,8 @@ namespace {
 using sony::BodyCommand;
 using sony::BodyDial;
 using sony::BodyKey;
-constexpr uint32_t card = 0x181d25, control = 0x202631, muted = 0x98a4b7, blue = 0x9dc6ff;
-constexpr uint32_t text = 0xf3f6fc, groove = 0x303a49, stripe = 0x405064, pressed = 0x344861;
+constexpr uint32_t card = 0x202020, control = 0x282828, muted = 0xb8b8b8, blue = 0x9dc6ff;
+constexpr uint32_t text = 0xffffff, groove = 0x303030, stripe = 0x484848, pressed = 0x404040;
 constexpr int wheelCenter = 109, stripPitch = 14, stripStepPixels = 28, stripCycle = 12 * stripPitch;
 // Direction marks 66–75 px from the wheel centre, in Up, Down, Left, Right order like BodyKey 1–4.
 constexpr lv_point_precise_t chevrons[4][3] = {

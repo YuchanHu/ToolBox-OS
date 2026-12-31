@@ -1,0 +1,163 @@
+build-godox-per-target-production-boot.log
+I (1535) app_init: App version:      1.2.0
+I (1544) app_init: ELF file SHA256:  94dc71ae6...
+I (1549) app_init: ESP-IDF:          v5.5.5
+E (1728) i2c.master: this port has not been initialized, please initialize it first
+I (1780) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2451) Boot: display_ready_us=853615
+I (2529) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3847) ToolBox: 1.2 ready; internal free=69123, PSRAM free=7342840
+
+build-v25-probe-boot.log
+I (1576) app_init: App version:      1.2.0
+I (1585) app_init: ELF file SHA256:  4974d400a...
+I (1590) app_init: ESP-IDF:          v5.5.5
+E (1769) i2c.master: this port has not been initialized, please initialize it first
+I (1821) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2535) Boot: display_ready_us=896616
+I (2613) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3976) ToolBox: 1.2 ready; internal free=63327, PSRAM free=7335380
+I (3982) LightQA: begin internal=63327 largest=31744 psram=7330708 main_stack=5724 lvgl_stack=0 draws=0
+I (12502) LightQA: scroll cycle=0 ms=8047 flings=5 draw_callbacks=127
+I (21100) LightQA: after_pages internal=63067 largest=31744 psram=7327564 main_stack=5260 lvgl_stack=11368 draws=233
+I (29131) LightQA: scroll cycle=1 ms=8031 flings=5 draw_callbacks=128
+I (37724) LightQA: after_pages internal=63067 largest=31744 psram=7327556 main_stack=5260 lvgl_stack=11368 draws=465
+I (45760) LightQA: scroll cycle=2 ms=8035 flings=5 draw_callbacks=129
+I (54397) LightQA: after_pages internal=63067 largest=31744 psram=7327548 main_stack=5260 lvgl_stack=11368 draws=698
+I (54454) ToolBox-BLE: enable result=ESP_OK
+I (66474) LightQA: scan phase=2 candidates=0 ble=1
+I (66474) LightQA: scan internal=4351 largest=4096 psram=7304788 main_stack=5260 lvgl_stack=11368 draws=700
+I (67037) LightQA: finished internal=11295 largest=7680 psram=7320188 main_stack=5260 lvgl_stack=11368 draws=700
+
+build-v25-probe2-boot.log
+I (1577) app_init: App version:      1.2.0
+I (1586) app_init: ELF file SHA256:  402bce6bf...
+I (1590) app_init: ESP-IDF:          v5.5.5
+E (1768) i2c.master: this port has not been initialized, please initialize it first
+I (1820) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2492) Boot: display_ready_us=853580
+I (2570) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3899) ToolBox: 1.2 ready; internal free=69203, PSRAM free=7329588
+I (3905) LightQA: begin internal=69203 largest=31744 psram=7324944 main_stack=5644 lvgl_stack=0 draws=0
+I (12415) LightQA: scroll cycle=0 ms=8048 flings=10 draw_callbacks=155
+I (21124) LightQA: after_pages internal=68943 largest=31744 psram=7321800 main_stack=5356 lvgl_stack=11368 draws=262
+I (29124) LightQA: scroll cycle=1 ms=8000 flings=10 draw_callbacks=156
+I (37861) LightQA: after_pages internal=68943 largest=31744 psram=7321804 main_stack=5356 lvgl_stack=11368 draws=523
+I (45875) LightQA: scroll cycle=2 ms=8013 flings=10 draw_callbacks=156
+I (54591) LightQA: after_pages internal=68943 largest=31744 psram=7321800 main_stack=5356 lvgl_stack=11368 draws=784
+I (54649) ToolBox-BLE: enable result=ESP_OK
+I (66663) LightQA: scan phase=2 candidates=0 ble=1
+I (66663) LightQA: scan internal=10235 largest=7680 psram=7299376 main_stack=5356 lvgl_stack=11368 draws=786
+I (67226) LightQA: finished internal=17175 largest=9216 psram=7314424 main_stack=5356 lvgl_stack=11368 draws=786
+
+build-v25-probe3-boot.log
+I (1578) app_init: App version:      1.2.0
+I (1587) app_init: ELF file SHA256:  cb013939e...
+I (1592) app_init: ESP-IDF:          v5.5.5
+E (1769) i2c.master: this port has not been initialized, please initialize it first
+I (1821) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2492) Boot: display_ready_us=852598
+I (2570) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3891) ToolBox: 1.2 ready; internal free=69067, PSRAM free=7329064
+I (3896) LightQA: begin internal=69067 largest=31744 psram=7324376 main_stack=5716 lvgl_stack=0 draws=0
+I (12420) LightQA: scroll cycle=0 ms=8053 flings=10 draw_callbacks=153
+I (21124) LightQA: after_pages internal=68799 largest=31744 psram=7321212 main_stack=5348 lvgl_stack=11368 draws=259
+I (29168) LightQA: scroll cycle=1 ms=8043 flings=10 draw_callbacks=155
+I (37847) LightQA: after_pages internal=68799 largest=31744 psram=7321212 main_stack=5348 lvgl_stack=11368 draws=518
+I (45889) LightQA: scroll cycle=2 ms=8041 flings=10 draw_callbacks=155
+I (54579) LightQA: after_pages internal=68799 largest=31744 psram=7321204 main_stack=5348 lvgl_stack=11368 draws=777
+I (54637) ToolBox-BLE: enable result=ESP_OK
+I (66652) LightQA: scan phase=2 candidates=0 ble=1
+I (66652) LightQA: scan internal=10083 largest=7680 psram=7298460 main_stack=5348 lvgl_stack=11368 draws=779
+I (67214) LightQA: finished internal=17023 largest=8704 psram=7313828 main_stack=5348 lvgl_stack=11368 draws=779
+
+build-v25-release-boot.log
+I (1578) app_init: App version:      1.2.0
+I (1587) app_init: ELF file SHA256:  35a23b074...
+I (1591) app_init: ESP-IDF:          v5.5.5
+E (1769) i2c.master: this port has not been initialized, please initialize it first
+I (1821) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2491) Boot: display_ready_us=851591
+I (2569) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3891) ToolBox: 1.2 ready; internal free=69075, PSRAM free=7329064
+
+TOOLBOX_LIGHTING_PROBE=OFF
+Application 5987216 bytes
+SHA256 9edc9c69bd40ccef754453473fa6e1367c4fae7bbd31a168b339108fe7bf9f6f
+ToolBoxOS.bin binary size 0x5b5b90 bytes. Smallest app partition is 0xbd0000 bytes. 0x61a470 bytes (52%) free.
+Wrote 5987216 bytes (3959994 compressed) at 0x00020000 in 32.2 seconds (effective 1485.7 kbit/s)...
+Hash of data verified.
+
+V2.5 motion retest
+
+build-v25-probe-motion-boot.log
+I (1578) app_init: App version:      1.2.0
+I (1586) app_init: ELF file SHA256:  433fb25d1...
+I (1591) app_init: ESP-IDF:          v5.5.5
+E (1770) i2c.master: this port has not been initialized, please initialize it first
+I (1822) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2495) Boot: display_ready_us=855648
+I (2573) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3893) ToolBox: 1.2 ready; internal free=69059, PSRAM free=7328964
+I (3898) LightQA: begin internal=69059 largest=31744 psram=7324276 main_stack=5716 lvgl_stack=0 draws=0
+I (4016) LightQA: setup_us=117428
+I (12391) LightQA: scroll cycle=0 ms=8026 flings=10 draw_callbacks=165 presented=163
+I (15703) LightQA: slider cycle=0 ms=3012 draw_callbacks=176 presented=175
+I (21393) LightQA: after_pages internal=68799 largest=31744 psram=7321244 main_stack=5332 lvgl_stack=10624 draws=449
+I (29398) LightQA: scroll cycle=1 ms=8004 flings=10 draw_callbacks=165 presented=165
+I (32718) LightQA: slider cycle=1 ms=3019 draw_callbacks=177 presented=176
+I (38418) LightQA: after_pages internal=68763 largest=31744 psram=7321220 main_stack=5332 lvgl_stack=10624 draws=897
+I (46456) LightQA: scroll cycle=2 ms=8037 flings=10 draw_callbacks=168 presented=168
+I (49770) LightQA: slider cycle=2 ms=3012 draw_callbacks=178 presented=177
+I (55473) LightQA: after_pages internal=68799 largest=31744 psram=7321244 main_stack=5332 lvgl_stack=10624 draws=1350
+I (55532) ToolBox-BLE: enable result=ESP_OK
+I (55533) LightQA: scan_start_us=60021
+I (67541) LightQA: scan phase=2 candidates=0 ble=1
+I (67541) LightQA: scan internal=10083 largest=7680 psram=7299712 main_stack=5332 lvgl_stack=10624 draws=1352
+I (67553) LightQA: close_us=9230
+I (68104) LightQA: finished internal=17023 largest=8704 psram=7313856 main_stack=5332 lvgl_stack=10624 draws=1352
+
+build-v25-probe-cache-boot.log
+I (1578) app_init: App version:      1.2.0
+I (1587) app_init: ELF file SHA256:  ef13d6dee...
+I (1592) app_init: ESP-IDF:          v5.5.5
+E (1770) i2c.master: this port has not been initialized, please initialize it first
+I (1822) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2492) Boot: display_ready_us=852614
+I (2570) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3889) ToolBox: 1.2 ready; internal free=69059, PSRAM free=7329064
+I (3895) LightQA: begin internal=69059 largest=31744 psram=7324376 main_stack=5716 lvgl_stack=0 draws=0
+I (4010) LightQA: setup_us=116014
+I (12402) LightQA: scroll cycle=0 ms=8041 flings=10 draw_callbacks=192 presented=189
+I (15708) LightQA: slider cycle=0 ms=3009 draw_callbacks=178 presented=177
+I (21304) LightQA: after_pages internal=68799 largest=31744 psram=7320852 main_stack=5332 lvgl_stack=11168 draws=478
+I (29308) LightQA: scroll cycle=1 ms=8003 flings=10 draw_callbacks=195 presented=195
+I (32625) LightQA: slider cycle=1 ms=3022 draw_callbacks=178 presented=177
+I (38261) LightQA: after_pages internal=68799 largest=31744 psram=7320824 main_stack=5332 lvgl_stack=11168 draws=957
+I (46285) LightQA: scroll cycle=2 ms=8023 flings=10 draw_callbacks=196 presented=196
+I (49594) LightQA: slider cycle=2 ms=3010 draw_callbacks=177 presented=175
+I (55185) LightQA: after_pages internal=68799 largest=31744 psram=7320832 main_stack=5332 lvgl_stack=11168 draws=1435
+I (55244) ToolBox-BLE: enable result=ESP_OK
+I (55246) LightQA: scan_start_us=60406
+I (67258) LightQA: scan phase=2 candidates=0 ble=1
+I (67258) LightQA: scan internal=10083 largest=7680 psram=7298976 main_stack=5332 lvgl_stack=11168 draws=1437
+I (67283) LightQA: close_us=21422
+I (67833) LightQA: finished internal=17023 largest=8704 psram=7313840 main_stack=5332 lvgl_stack=11168 draws=1437
+
+build-v25-motion-final-boot.log
+I (1578) app_init: App version:      1.2.0
+I (1587) app_init: ELF file SHA256:  7a23f2a27...
+I (1591) app_init: ESP-IDF:          v5.5.5
+E (1770) i2c.master: this port has not been initialized, please initialize it first
+I (1822) M5PM1_I2C: M5PM1 initialized at address 0x6E (I2C: 100000 Hz)
+I (2493) Boot: display_ready_us=853646
+I (2571) Touch: GPIO13 IRQ, 32 ms idle fallback, 4 ms active sampling
+I (3891) ToolBox: 1.2 ready; internal free=69075, PSRAM free=7329064
+
+TOOLBOX_LIGHTING_PROBE=OFF
+Application 6000320 bytes
+SHA256 d4951de9193f26dfe61ded4fea5f528b3efb27059c7244f392d381c5541d6a0f
+ELF SHA256 7a23f2a279b45b4b456090ee8d2d01225f7b6abbced45faafef7309c890248dc
+ToolBoxOS.bin binary size 0x5b8ec0 bytes. Smallest app partition is 0xbd0000 bytes. 0x617140 bytes (52%) free.
+Wrote 6000320 bytes (3968963 compressed) at 0x00020000 in 32.4 seconds (effective 1479.5 kbit/s)...
+Hash of data verified.

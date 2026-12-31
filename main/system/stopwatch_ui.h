@@ -12,6 +12,10 @@ private:
     lv_obj_t* root_;
     lv_obj_t* time_;
     lv_obj_t* fraction_;
+    lv_obj_t* ring_;
+    lv_obj_t* recent_[2];
+    lv_obj_t* recent_name_[2];
+    lv_obj_t* recent_time_[2];
     lv_obj_t* action_;
     lv_obj_t* left_button_;
     lv_obj_t* records_button_;

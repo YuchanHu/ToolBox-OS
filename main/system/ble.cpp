@@ -71,7 +71,7 @@ esp_err_t set_ble_enabled(bool target)
     if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
         // The controller ROM cleanup can fault after partial allocation failure.
         // Keep headroom for controller allocations and concurrent system tasks.
-        constexpr size_t minimum_free = 48 * 1024;
+        constexpr size_t minimum_free = 56 * 1024;
         constexpr size_t minimum_block = 16 * 1024;
         const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
         if (heap_caps_get_free_size(caps) < minimum_free ||

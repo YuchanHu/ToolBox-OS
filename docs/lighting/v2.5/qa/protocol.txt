@@ -1,0 +1,95 @@
+PASS test_direct_lamps.c
+PASS test_gvm_sr.c
+PASS test_mesh_join.c
+PASS test_nanlite.c
+PASS test_nw_yn.c
+PASS test_sidande.c
+PASS test_smallrig.c SmallRig tests passed
+PASS inkee_pair
+PASS inkee_power
+PASS inkee_brightness
+PASS inkee_temperature
+PASS lyd_cct
+PASS lyd_hsi
+PASS lyd_off
+PASS yn_modern_cct
+PASS yn_modern_hsi
+PASS yn_modern_off
+PASS yn_modern-decimal_cct
+PASS yn_modern-decimal_hsi
+PASS yn_modern-decimal_off
+PASS yn_legacy_cct
+PASS yn_legacy_hsi
+PASS yn_legacy_off
+PASS yn_legacy-rgb_cct
+PASS yn_legacy-rgb_hsi
+PASS yn_legacy-rgb_off
+PASS yn_legacy-360_cct
+PASS yn_legacy-360_hsi
+PASS yn_legacy-360_off
+PASS sidus_cct
+PASS godox_cct
+PASS lumin_cct
+PASS jinbei_cct
+PASS ulanzi_cct
+PASS zhiyun_cct
+PASS sidus_hsi
+PASS godox_hsi
+PASS lumin_hsi
+PASS jinbei_hsi
+PASS ulanzi_hsi
+PASS zhiyun_hsi
+PASS sidus_off
+PASS godox_off
+PASS lumin_off
+PASS jinbei_off
+PASS ulanzi_off
+PASS zhiyun_off
+PASS xsj_join
+PASS xsj_control
+PASS nanlite_cct
+PASS nanlite_hsi
+PASS inkee_min_brightness
+PASS inkee_max_brightness
+PASS inkee_min_cct
+PASS inkee_max_cct
+PASS yn_channel_query
+PASS yn_150ultrabi_picker
+PASS sidus_picker
+PASS sidus_fixed
+PASS lyd_cct_rounding
+PASS weeylite_address
+PASS weeylite_bounds
+PASS neewer_split
+PASS gvm_cct
+PASS sidande_nor
+PASS smallrig_lq
+PASS 130BNA_state
+PASS 130BNA_bad_sum
+PASS nanlite_short_seq
+PASS PT2c_RGB
+PASS sidus_read_rgb
+PASS vega_read
+PASS art_dmx_512
+66 passed, 0 failed
+Inkee            same 7f6d3f654206fffffffe103412010200
+Inkee            same 7f6d3f65420634120102410001010000
+Inkee            same 7f6d3f65420634120102430001002500
+Inkee            same 7f6d3f654206341201024600012a0000
+LYD              same 0215faa500001111abcd0123be890000000d0002560025
+LYD              same 0215faa500001111abcd0123be890000000dc30200d925
+LYD              same 0215faa500001111abcd0123be890000000d002a000025
+Zhiyun ID        same 243c060000010b000520d96f
+Zhiyun CCT       same 243c0b0000010d000210038001cc10c30e
+Zhiyun dim       same 243c0d0000010e000110038001000014425a87
+Sidus power      same 268d00000000000000018c
+Sidus CCT        same 26990000000040e19a5c82
+Sidus HSI        same 266800000000c0309b5c81
+Godox power      same f01102fe00ffffffffff7f
+Godox 0016       same f01102f0252b32000000de
+Godox 0010       DIFF f01102f0252b32000000de mini: f01102f0252b32ff00000c
+Godox HSI        same f01102f125d9004300005c
+Lumin power      same c086ae0d010e00
+Lumin CCT        same c086ae01cc10644101
+Lumin dim        DIFF c086ae007201017400 mini: c086ae007201007300
+20 samples match the recorded baseline, including 2 known differences.

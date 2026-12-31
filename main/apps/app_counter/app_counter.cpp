@@ -56,6 +56,8 @@ bool AppCounter::key_action(AppKey key, int64_t) {
 }
 
 bool AppCounter::act(const ExtensionEvent& event, int64_t) {
+    if (event.action == A::Primary) return key_action(AppKey::B, 0);
+    if (event.action == A::Reset) return key_action(AppKey::HoldA, 0);
     if (event.action == A::Confirm && state_.confirm) {
         state_.count = 0;
         state_.confirm = false;

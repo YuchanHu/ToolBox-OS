@@ -17,8 +17,6 @@ LV_IMAGE_DECLARE(toolbox_icon_clock_28);
 LV_IMAGE_DECLARE(toolbox_icon_clock_78);
 LV_IMAGE_DECLARE(toolbox_icon_counter_28);
 LV_IMAGE_DECLARE(toolbox_icon_counter_78);
-LV_IMAGE_DECLARE(toolbox_icon_focus_28);
-LV_IMAGE_DECLARE(toolbox_icon_focus_78);
 LV_IMAGE_DECLARE(toolbox_icon_level_28);
 LV_IMAGE_DECLARE(toolbox_icon_level_78);
 LV_IMAGE_DECLARE(toolbox_icon_phone_28);

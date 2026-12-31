@@ -27,6 +27,7 @@ class ToolApp : public mooncake::AppAbility {
   private:
     AppKey key();
     std::unique_ptr<ExtensionView> view_;
+    Extension kind_ = Extension::Counter;
     bool combo_ = false;
     int64_t updated_ = 0;
 };

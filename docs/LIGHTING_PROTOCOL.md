@@ -1,13 +1,13 @@
-# 多品牌灯光控制 · 首版验收
+# 多品牌灯光控制 · V2.5
 
-灯控以 Multi-brand-light-link v1.0.20 Android APK 为互操作参考，使用现有 ToolBox OS / ESP-IDF 5.5.5 的前台 App 生命周期。当前版本将灯控接入本地相机开发基线，并替换控制页的亮度和色温交互。参考材料的本地获取及复现步骤见 [互操作参考](../reference/lighting/README.md)。实体灯具验收待执行。
+灯控以 Multi-brand-light-link v1.0.20 Android APK 为互操作参考，使用现有 ToolBox OS / ESP-IDF 5.5.5 的前台 App 生命周期。使用方法、接入限制与验证见 [V2.5 交付记录](lighting/v2.5/RESULT.md)。参考材料的本地获取及复现步骤见 [互操作参考](../reference/lighting/README.md)。实体灯具验收待执行。
 
 ## 实现边界
 
-- 启动器新增「灯光控制」，最多保存 8 个灯位，单次控制一个选中灯位。
+- 灯光台最多保存 8 个灯位，可控制单灯、三个逻辑组和全部灯具。
 - 依据型号能力提供开关、亮度、CCT、HSI、G/M，以及部分有明确命令的灯效；未知能力不强制开放。
 - 离开 App 停止灯控活动、断开连接、结束扫描／广播／Mesh。已下发的灯光状态由灯具维持。
-- 不要求手机 App 常驻、云转发或网络连接。Mesh 入网使用本机新网络，不导入原厂 / Multi-brand-light-link 已有网络。
+- 蓝牙灯无需手机常驻。HTTP 网桥和 Art-Net 需要同一局域网。Mesh 入网使用本机新网络，不导入原厂 / Multi-brand-light-link 已有网络。
 
 | 品牌 / 系列 | 已实现的传输 | APK 证据 / 验收重点 |
 |---|---|---|
@@ -19,7 +19,7 @@
 | 印迹 Lumin | BLE Mesh | Mesh 入网、型号及消息 |
 | 金贝 Jinbei | BLE Mesh | 常亮灯模型、型号限定灯效；不开放闪光灯、不含 Pairlink 专有流程 |
 | 新摄角 XSJ | BLE GATT | 握手、写入和通知解析 |
-| 南光 / Nanlite | BLE GATT（USR） | 直接 GATT 型号；Feasy Mesh / Netrix 暂不支持 |
+| 南光 / Nanlite | BLE GATT（USR） | 保留 USR。另有 PavoTube II 15C 的实验性 Mesh 入口 |
 | Ulanzi | BLE GATT | 型号数据、型号限定灯效 |
 | 智云 Zhiyun | BLE GATT | 先查询控制地址。PL105 使用 APK 明示的回退值 |
 | 飞面 / 过曝 | 未实现 | APK 中未找到对应协议；需要品牌 APK 或协议材料 |
@@ -34,9 +34,9 @@ c++ -std=c++17 -I main/system/lighting tools/lighting-test/test.cpp main/system/
 idf.py -B build-toolbox build
 ```
 
-53 组固定报文逐条比对，桌面 LVGL 用指针事件验证两条横向移动刻度尺。两者均向左拖增大、向右拖减小，松手吸附至有效档位。亮度按型号使用 1% 或 0.1%。色温使用型号上下限，常规步进 50 K，轻装时代、神牛、金贝和智云按 100 K 调整。固定色温只显示亮度刻度尺。测试记录见 [协议结果](../output/lighting-verification/protocol-tests.txt) 和 [桌面回归](../output/lighting-verification/lvgl-regression.txt)。
+保留 53 组固定报文，另测 13 项扩展协议。桌面 LVGL 使用指针事件验证滑条和行内调光。右增左减，亮度按型号使用 1% 或 0.1%。常规色温步进 50 K，轻装时代、神牛、金贝、智云、GVM 和 Weeylite 按 100 K 调整。固定色温只显示亮度条。[原生截图](../output/lighting-v25/overview.png)使用桌面模拟设备。
 
-固件使用 16 MiB、单 Factory 分区布局。构建、烧录文件和静态资源数据见 [构建报告](lighting/BUILD_RESULT.md)。
+固件保留 16 MiB Flash 和单 Factory 分区。[V2.5 构建和验收记录](lighting/v2.5/RESULT.md)列出新增型号、未测功能和回退流程。
 
 ## 实机验收顺序
 

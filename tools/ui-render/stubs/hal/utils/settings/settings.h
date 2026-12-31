@@ -4,6 +4,7 @@
 #include <cstring>
 extern bool preview_analog;
 #define ESP_OK 0
+#define ESP_ERR_NVS_NOT_FOUND -1
 struct Settings {
     inline static std::map<std::string,std::string> storage;
     std::string ns;
@@ -14,6 +15,18 @@ struct Settings {
     void SetInt(const char* key,int value){storage[ns+key]=std::to_string(value);}
     bool GetBool(const char* key,bool fallback=false){return GetInt(key,fallback);}
     void SetBool(const char* key,bool value){SetInt(key,value);}
-    int GetBlob(const char*,void*,size_t*){return -1;}
-    int SetBlob(const char*,const void*,size_t){return 0;}
+    inline static bool fail_write=false, fail_commit=false;
+    int GetBlob(const char* key,void* out,size_t* len){
+        auto it=storage.find(ns+key);
+        if(it==storage.end())return ESP_ERR_NVS_NOT_FOUND;
+        if(*len<it->second.size())return -2;
+        *len=it->second.size(); std::memcpy(out,it->second.data(),*len); return ESP_OK;
+    }
+    int SetBlob(const char* key,const void* data,size_t len){
+        if(fail_write)return -2;
+        if(!fail_commit)storage[ns+key]=std::string(static_cast<const char*>(data),len);
+        return ESP_OK;
+    }
+    int TryEraseKey(const char* key){storage.erase(ns+key);return ESP_OK;}
+    int Commit(){return fail_commit?-2:ESP_OK;}
 };

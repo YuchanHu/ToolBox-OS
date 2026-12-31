@@ -23,6 +23,13 @@
 #include <esp_timer.h>
 #include <esp_log.h>
 
+#ifdef TOOLBOX_LIST_PROBE
+extern void list_frame_presented(uint32_t us);
+#endif
+
+#ifdef TOOLBOX_LIGHTING_PROBE
+std::atomic<unsigned> lighting_presented{0};
+#endif
 static const std::string_view _tag = "HAL-Display";
 
 /* -------------------------------------------------------------------------- */
@@ -504,6 +511,12 @@ static void display_rtos_task(void*)
                     bursts += (area.y2 - area.y1 + dma_rows) / dma_rows;
                 }
                 const auto presented = perf::now();
+#ifdef TOOLBOX_LIST_PROBE
+                list_frame_presented(esp_timer_get_time());
+#endif
+#ifdef TOOLBOX_LIGHTING_PROBE
+                ++lighting_presented;
+#endif
                 if (frame.boot_marker && frame.boot_marker != last_boot_marker) {
                     last_boot_marker = frame.boot_marker;
                     ESP_LOGI("Boot", "%s=%lld", frame.boot_marker, esp_timer_get_time());
@@ -623,7 +636,7 @@ static void unlock_gui()
     xSemaphoreGive(xGuiSemaphore);
 }
 
-constexpr uint32_t display_refresh_ms = 12;
+constexpr uint32_t display_refresh_ms = 8;
 constexpr uint32_t recording_refresh_ms = 40;
 
 static void lvgl_rtos_task(void*)

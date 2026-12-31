@@ -13,12 +13,13 @@ AppTimers::AppTimers() : ToolApp("倒计时", toolbox_app_timers) {}
 
 void AppTimers::load() {
     Settings settings("extensions");
-    set_duration(std::clamp<int>(settings.GetInt("duration", 600), 1, 359999));
+    usual_ = std::clamp<int>(settings.GetInt("duration", 600), 1, 359999);
+    set_duration(usual_);
 }
 
 void AppTimers::save() {
     Settings settings("extensions", true);
-    settings.SetInt("duration", clock_.duration / 1000000);
+    settings.SetInt("duration", usual_);
 }
 
 void AppTimers::set_duration(int seconds) {
@@ -33,7 +34,9 @@ ExtensionViewState AppTimers::view_state() const {
     view.time = countdown_text(clock_);
     view.timer = clock_.state;
     view.progress = static_cast<double>(clock_.remaining) / clock_.duration;
-    view.detail = std::to_string(clock_.duration / 60000000) + " 分钟";
+    Countdown configured;
+    configured.reset(state_.page == P::Presets ? int64_t(usual_) * 1000000 : clock_.duration);
+    view.detail = countdown_text(configured);
     return view;
 }
 
@@ -45,6 +48,18 @@ void AppTimers::onOpen() {
 }
 
 bool AppTimers::key_action(AppKey key, int64_t now) {
+    if (state_.page == P::Presets) {
+        if (key == AppKey::A) return act({A::Custom}, now);
+        if (key != AppKey::B) return false;
+        act({A::Preset}, now);
+    }
+    if (state_.page == P::Custom) {
+        if (key == AppKey::A) { on_back(); return true; }
+        if (key != AppKey::B) return false;
+        ExtensionEvent accept{A::Confirm};
+        accept.time = state_.values;
+        return act(accept, now);
+    }
     if (key == AppKey::A)
         return act({ExtensionAction::Secondary}, now);
     if (key == AppKey::B)
@@ -69,30 +84,28 @@ bool AppTimers::act(const ExtensionEvent& event, int64_t now) {
         return true;
     }
     if (event.action == A::Preset) {
-        if (event.value)
-            set_duration(event.value * 60);
+        set_duration(event.value ? event.value * 60 : usual_);
         state_.page = P::Main;
         return true;
     }
     if (event.action == A::Custom) {
         state_.page = P::Custom;
-        const int s = clock_.duration / 1000000;
+        const int s = usual_;
         state_.values = {s / 3600, s / 60 % 60, s % 60};
         return true;
     }
-    if (event.action == A::Plus || event.action == A::Minus) {
-        auto &v = state_.values[event.value];
-        v = std::clamp(v + (event.action == A::Plus ? 1 : -1), 0, event.value == 0 ? 99 : 59);
-        return true;
-    }
-    if (event.action == A::Save || event.action == A::Confirm) {
-        const int seconds = state_.values[0] * 3600 + state_.values[1] * 60 + state_.values[2];
-        if (!seconds)
-            return false;
-        set_duration(seconds);
-        settings_.changed();
-        if (event.action == A::Confirm)
+    if (event.action == A::SetTime || event.action == A::Save || event.action == A::Confirm) {
+        state_.values = event.time;
+        if (event.action == A::SetTime) return true;
+        const int seconds = event.time[0]*3600 + event.time[1]*60 + event.time[2];
+        if (seconds <= 0 || seconds > 359999) return false;
+        if (event.action == A::Save) {
+            usual_ = seconds;
+            settings_.changed();
+        } else {
+            set_duration(seconds);
             state_.page = P::Main;
+        }
         return true;
     }
     return false;

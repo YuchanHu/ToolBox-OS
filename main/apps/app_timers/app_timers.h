@@ -18,6 +18,8 @@ class AppTimers final : public ToolApp {
     bool act(const ExtensionEvent& event, int64_t now) override;
     bool key_action(AppKey key, int64_t now) override;
     DeferredSettings settings_;
+    int usual_ = 600;
+    void on_back() override { state_.page = ExtensionPage::Presets; alert_.reset(); set_duration(usual_); }
     void load();
     void save();
     Countdown clock_;

@@ -21,6 +21,8 @@ struct Device {
     uint16_t mesh_element = 0;
     uint16_t mesh_company = 0;
     uint16_t mesh_model = 0;
+    std::array<uint8_t, 16> uuid{};
+    uint16_t universe = 0;
 };
 enum class Phase { Off, Starting, Scanning, Connecting, Ready, Sending, Error };
 struct RadioState {
@@ -30,13 +32,19 @@ struct RadioState {
     Device selected;
     bool selected_valid = false;
     bool channel_known = false;
+    Report report{};
 };
 const char *brand_name(Brand brand);
 bool is_broadcast(Brand brand);
 bool is_mesh(Brand brand);
 void start(Brand brand);
 void stop();
+void stop_discovery(bool keep_candidates = false);
+bool inspect(const Device &device, RadioState &result);
+bool activate(const Device &device, bool refresh = false);
+void forget(const Device &device);
 void tick();
+void defer_readback();
 RadioState status();
 void connect(const Device &device);
 void set_channel(uint16_t channel);

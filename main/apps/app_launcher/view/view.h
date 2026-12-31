@@ -40,8 +40,9 @@ private:
     void update_dot(int index, bool active);
     int selected_ = -1;
     int scroll_x_ = 0;
+    std::optional<int> swipe_page_;
     std::optional<lv_area_t> scroll_clip_;
     int pending_app_ = -1;
-    void step(int direction);
+    void step(int direction, bool touch = false);
 };
 }

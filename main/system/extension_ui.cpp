@@ -1,4 +1,5 @@
 #include "extension_ui.h"
+#include "round_ui.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,8 +17,6 @@ const char *title(Extension kind) {
         return "计数器";
     case Extension::Timers:
         return "倒计时";
-    case Extension::Focus:
-        return "番茄钟";
     case Extension::Level:
         return "水平仪设置";
     case Extension::Weather:
@@ -87,8 +86,9 @@ ExtensionEvent ExtensionView::take_event() {
 lv_obj_t *ExtensionView::button(lv_obj_t *parent, const char *caption, int x, int y, int width, int height,
                                 ExtensionAction action, int value, bool accent) {
     auto *object =
-        ui::button(parent, caption, x, y, width, height, [](lv_event_t *) {}, accent ? ui::accent : 0x202631,
+        ui::button(parent, caption, x, y, width, height, [](lv_event_t *) {}, accent ? ui::accent : round_ui::card,
                    kind_ == Extension::Weather ? &toolbox_misans_20 : &toolbox_misans_23);
+    round_ui::pill(object);
     bind_action(object, action, value);
     return object;
 }
@@ -114,6 +114,14 @@ void ExtensionView::event(lv_event_t *event) {
             }
             if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
                 if (self->pulling_ && code == LV_EVENT_RELEASED) self->pending_.action = ExtensionAction::Refresh;
+                if (code == LV_EVENT_RELEASED && !self->pulling_) {
+                    const int dx = point.x - self->pull_origin_.x, dy = point.y - self->pull_origin_.y;
+                    if (std::abs(dx) > 45 && std::abs(dx) > std::abs(dy)) {
+                        self->pending_.action = ExtensionAction::Day;
+                        self->pending_.value = int(self->state_.day) + (dx < 0 ? 1 : -1);
+                    } else if (std::abs(dx) < 12 && std::abs(dy) < 12 && point.y > 120 && point.y < 330)
+                        self->pending_.action = ExtensionAction::Edit;
+                }
                 self->pulling_ = false;
                 lv_obj_add_flag(self->pull_hint_, LV_OBJ_FLAG_HIDDEN);
             }
@@ -121,11 +129,19 @@ void ExtensionView::event(lv_event_t *event) {
         if (code == LV_EVENT_CLICKED) self->reveal(lv_tick_get());
         return;
     }
-    if (self->pending_.action != ExtensionAction::None)
+    if (self->pending_.action != ExtensionAction::None && self->pending_.action != ExtensionAction::SetTime)
         return;
     const uintptr_t code = reinterpret_cast<uintptr_t>(lv_obj_get_user_data(object));
     self->pending_.action = static_cast<ExtensionAction>(code >> 16);
     self->pending_.value = static_cast<int16_t>(code & 0xffff);
+    if (self->state_.page == ExtensionPage::Custom) {
+        for (int i = 0; i < 3; ++i) self->pending_.time[i] = self->wheels_[i].value;
+        if (self->pending_.action == ExtensionAction::Save || self->pending_.action == ExtensionAction::Confirm) {
+            const auto& t = self->pending_.time;
+            label(self->message_, !(t[0] || t[1] || t[2]) ? "时长不能为零" :
+                  self->pending_.action == ExtensionAction::Save ? "已保存常用" : "自定义时间");
+        }
+    }
     if (self->input_)
         self->pending_.text = lv_textarea_get_text(self->input_);
     self->reveal(lv_tick_get());
@@ -138,11 +154,98 @@ void ExtensionView::reveal(uint32_t now) {
     lv_obj_set_style_opa(controls_, 255, 0);
 }
 
+// Five live labels per column. Only the selected values cross the LVGL/task boundary.
+void ExtensionView::Wheel::position(int pixels) {
+    const int step = std::lround(pixels / 64.f);
+    value = ((initial + step) % count + count) % count;
+    for (int j = 0; j < 5; ++j) {
+        auto* label = labels[j];
+        const float d = j - 2 - (pixels - step * 64) / 64.f;
+        const float distance = std::abs(d);
+        const auto* font = distance < .5f ? &toolbox_misans_lighting_45 :
+                           distance < 1.5f ? &toolbox_misans_semibold_36 : &toolbox_misans_26;
+        if (lv_obj_get_style_text_font(label, LV_PART_MAIN) != font) lv_obj_set_style_text_font(label, font, 0);
+        ui::set_text_fmt(label, "%02d", (value + j - 2 + count) % count);
+        lv_obj_set_style_text_opa(label, std::max(0, 255 - int(distance * 101)), 0);
+        lv_obj_set_y(label, 148 + int(128 * std::sin(.52f*d)) - font->line_height/2);
+    }
+}
+
+void ExtensionView::wheel_event(lv_event_t* event) {
+    auto* self = static_cast<ExtensionView*>(lv_event_get_user_data(event));
+    auto* col = lv_event_get_current_target_obj(event);
+    auto& wheel = self->wheels_[reinterpret_cast<uintptr_t>(lv_obj_get_user_data(col))];
+    auto* indev = lv_event_get_indev(event);
+    if (!indev) return;
+    lv_point_t point;
+    lv_indev_get_point(indev, &point);
+    const auto code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED) {
+        lv_anim_delete(col, nullptr);
+        wheel.origin = point.y;
+        wheel.initial = wheel.value;
+        wheel.dragged = false;
+        return;
+    }
+    const int dy = wheel.origin - point.y;
+    wheel.dragged |= std::abs(dy) > 6;
+    if (code == LV_EVENT_PRESSING) {
+        if (wheel.dragged) wheel.position(dy);
+        return;
+    }
+    if (code == LV_EVENT_PRESS_LOST) { wheel.position(0); return; }
+    lv_area_t area;
+    lv_obj_get_coords(col, &area);
+    const int delta = std::lround((wheel.dragged ? dy : point.y - area.y1 - 148) / 64.f);
+    const int selected = ((wheel.initial + delta) % wheel.count + wheel.count) % wheel.count;
+    auto& pending = self->pending_;
+    pending.action = ExtensionAction::SetTime;
+    for (int i=0; i<3; ++i) pending.time[i] = self->wheels_[i].value;
+    pending.time[&wheel - self->wheels_.data()] = selected;
+    wheel.value = selected;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, col);
+    lv_anim_set_user_data(&a, &wheel);
+    lv_anim_set_values(&a, wheel.dragged ? dy : 0, delta * 64);
+    lv_anim_set_duration(&a, 150);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_custom_exec_cb(&a, [](lv_anim_t* anim, int32_t px) {
+        auto& w = *static_cast<Wheel*>(lv_anim_get_user_data(anim));
+        const int target = w.value;
+        w.position(px);
+        w.value = target;
+    });
+    lv_anim_start(&a);
+}
+
+void ExtensionView::time_picker() {
+    const char* units[] = {"时","分","秒"};
+    ui::panel(content_, 37, 206, 392, 72, 0x232323, 29);
+    for (int i=0; i<3; ++i) {
+        auto& w = wheels_[i];
+        w.count = i ? 60 : 100;
+        w.initial = state_.values[i];
+        w.column = ui::panel(content_, 38+130*i, 94, 130, 296);
+        lv_obj_set_style_bg_opa(w.column, LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(w.column, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK));
+        lv_obj_set_user_data(w.column, reinterpret_cast<void*>(uintptr_t(i)));
+        for (auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+            lv_obj_add_event_cb(w.column, wheel_event, code, this);
+        for (auto& label : w.labels) label = ui::text(w.column, "", 8, 0, 86, &toolbox_misans_26);
+        ui::text(w.column, units[i], 89, 132, 34, &toolbox_misans_26, round_ui::amber);
+        if (i) ui::panel(w.column, 0, 125, 1, 46, 0x494949);
+        w.position(0);
+    }
+    round_ui::edge_style(button(content_, "保存常用", 0,398,228,68,ExtensionAction::Save),false);
+    round_ui::edge_style(button(content_, "使用", 238,398,228,68,ExtensionAction::Confirm),true);
+}
+
 void ExtensionView::build() {
     lv_obj_clean(root_);
     content_ = controls_ = dialog_ = time_ = detail_ = message_ = ring_ = drawing_ = primary_ = input_ = nullptr;
     keyboard_ = results_ = nullptr;
-    sky_ = pull_hint_ = nullptr;
+    pull_hint_ = nullptr;
     pulling_ = false;
     values_.clear();
     built_confirm_ = false;
@@ -150,29 +253,27 @@ void ExtensionView::build() {
     content_ = ui::panel(root_, 0, 0, 466, 466);
     const bool main = state_.page == ExtensionPage::Main;
     if (main && kind_ == Extension::Weather) {
-        sky_ = ui::panel(content_, 0, 0, 466, 466);
-        lv_obj_add_event_cb(sky_, draw, LV_EVENT_DRAW_MAIN, this);
-        drawing_ = ui::panel(content_, 0, 72, 466, 112);
-        lv_obj_set_style_bg_opa(drawing_, LV_OPA_TRANSP, 0);
+        bind_action(round_ui::back_button(content_), ExtensionAction::Back, 0);
+        lv_obj_add_flag(button(content_, "城市", 300, 37, 66, 50, ExtensionAction::City), round_ui::header_control);
+        message_ = ui::text(content_, "", 168, 26, 130, &toolbox_misans_26, round_ui::ink);
+        lv_label_set_long_mode(message_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+        detail_ = ui::text(content_, "", 79, 90, 308, &toolbox_misans_20, round_ui::muted);
+        drawing_ = ui::panel(content_, 51, 116, 166, 145);
         lv_obj_add_event_cb(drawing_, draw, LV_EVENT_DRAW_MAIN, this);
-        message_ = ui::text(content_, "", 110, 31, 246, &toolbox_misans_26);
-        detail_ = ui::text(content_, "", 90, 65, 286, &toolbox_misans_20);
-        time_ = ui::text(content_, "--°", 30, 155, 406, &toolbox_misans_65);
-        values_.push_back(ui::text(content_, "", 46, 234, 374, &toolbox_misans_26));
-        values_.push_back(ui::text(content_, "", 60, 271, 346, &toolbox_misans_20));
+        time_ = ui::text(content_, "--°", 212, 134, 224, &toolbox_misans_98, round_ui::ink);
+        values_.push_back(ui::text(content_, "", 32, 258, 402, &toolbox_misans_26, round_ui::ink));
+        values_.push_back(ui::text(content_, "", 60, 296, 346, &toolbox_misans_20, round_ui::muted));
+        for (auto* line : values_) lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         for (int i = 0; i < 3; ++i) {
-            auto *card = ui::panel(content_, 69 + 111*i, 309, 106, 48, 0x203449, 19);
-            lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_user_data(card, reinterpret_cast<void *>(static_cast<uintptr_t>(ExtensionAction::Edit) << 16));
-            lv_obj_add_event_cb(card, event, LV_EVENT_CLICKED, this);
-            values_.push_back(ui::text(card, "", 0, 11, 106, &toolbox_misans_20));
+            auto *card = button(content_, "", 63 + 115*i, 332, 110, 49, ExtensionAction::Edit);
+            auto* metric = lv_obj_get_child(card, 0);
+            lv_obj_set_width(metric, 98);
+            lv_label_set_long_mode(metric, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+            values_.push_back(metric);
         }
-        button(content_, "24 小时", 100, 369, 127, 44, ExtensionAction::Edit, 1);
-        button(content_, "7 日预报", 239, 369, 127, 44, ExtensionAction::Edit, 2);
-        auto *back = button(content_, "", 59, 92, 46, 46, ExtensionAction::Back);
-        ui::icon(back, &toolbox_icon_back_28, 9, 9);
-        button(content_, "城市", 342, 94, 69, 42, ExtensionAction::City);
-        pull_hint_ = ui::text(content_, "松开刷新", 158, 108, 150, &toolbox_misans_20);
+        round_ui::edge_style(button(content_, "24 小时", 0,398,228,68,ExtensionAction::Edit,1),false);
+        round_ui::edge_style(button(content_, "7 日预报", 238,398,228,68,ExtensionAction::Edit,2),true);
+        pull_hint_ = ui::text(content_, "松开刷新", 158, 62, 150, &toolbox_misans_20, round_ui::blue);
         lv_obj_add_flag(pull_hint_, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -184,7 +285,7 @@ void ExtensionView::build() {
         detail_ = ui::text(content_, "", 0, 290, 466, &toolbox_misans_20);
     } else {
         const char *page_title = title(kind_);
-        if (state_.page == ExtensionPage::Hourly) page_title = "24 小时天气";
+        if (state_.page == ExtensionPage::Hourly) page_title = "24 小时";
         if (state_.page == ExtensionPage::Daily) page_title = "7 日预报";
         if (state_.page == ExtensionPage::City)
             page_title = "选择城市";
@@ -194,21 +295,26 @@ void ExtensionView::build() {
             page_title = "自定义时间";
         if (state_.page == ExtensionPage::Calibration)
             page_title = "翻转校准";
-        if (state_.page == ExtensionPage::Settings && kind_ == Extension::Focus)
-            page_title = "专注设置";
-        ui::heading(content_, page_title, [](lv_event_t *) {});
-        auto *back = lv_obj_get_child(content_, 1);
-        lv_obj_set_user_data(back, reinterpret_cast<void *>(static_cast<uintptr_t>(ExtensionAction::Back) << 16));
-        lv_obj_add_event_cb(back, event, LV_EVENT_CLICKED, this);
-        if (main)
-            lv_obj_add_flag(back, LV_OBJ_FLAG_HIDDEN);
+        const std::string sub = state_.page == ExtensionPage::Presets ? "常用 " + state_.detail :
+                                main && kind_ == Extension::Counter ? "自动保存" :
+                                state_.page == ExtensionPage::Settings ? "测量与校准" :
+                                state_.page == ExtensionPage::Daily || state_.page == ExtensionPage::Hourly ||
+                                state_.page == ExtensionPage::Details ? state_.weather.city.name : "";
+        auto* back = round_ui::heading(content_, page_title, [](lv_event_t*){}, sub.empty() ? nullptr : sub.c_str());
+        bind_action(back, ExtensionAction::Back, 0);
+        if (state_.page == ExtensionPage::Custom) message_ = lv_obj_get_child(content_, 0);
     }
     if (main) {
         if (kind_ == Extension::Counter) {
             time_ = ui::text(content_, "0", 0, 160, 466, &toolbox_misans_98);
             lv_obj_align(time_, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_add_flag(time_, LV_OBJ_FLAG_CLICKABLE);
+            bind_action(time_, ExtensionAction::Primary, 0);
+            auto* reset = round_ui::circle(content_, &toolbox_icon_timer_28, true);
+            bind_action(reset, ExtensionAction::Reset, 0);
+            return;
         }
-        if (kind_ != Extension::Level && kind_ != Extension::Counter) {
+        if (kind_ == Extension::Timers) {
             ring_ = lv_arc_create(content_);
             lv_obj_remove_style_all(ring_);
             lv_obj_set_size(ring_, 460, 460);
@@ -216,30 +322,31 @@ void ExtensionView::build() {
             lv_arc_set_bg_angles(ring_, 0, 360);
             lv_arc_set_rotation(ring_, 270);
             lv_arc_set_range(ring_, 0, 1000);
-            lv_obj_set_style_arc_color(ring_, lv_color_hex(0x202631), LV_PART_MAIN);
-            lv_obj_set_style_arc_color(ring_, lv_color_hex(ui::accent), LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(ring_, lv_color_hex(round_ui::button), LV_PART_MAIN);
+            lv_obj_set_style_arc_color(ring_, lv_color_hex(round_ui::amber), LV_PART_INDICATOR);
             lv_obj_set_style_arc_width(ring_, 5, LV_PART_MAIN);
             lv_obj_set_style_arc_width(ring_, 5, LV_PART_INDICATOR);
             lv_obj_remove_flag(ring_, LV_OBJ_FLAG_CLICKABLE);
-            time_ = ui::text(content_, "", 0, 202, 466, &toolbox_misans_65);
-            detail_ = ui::text(content_, "", 0, 277, 466, &toolbox_misans_20, ui::accent);
+            auto* timer_icon = ui::icon(content_, &toolbox_icon_timer_78, 0, 0, round_ui::amber);
+            lv_image_set_scale(timer_icon, 184);
+            lv_obj_align(timer_icon, LV_ALIGN_TOP_MID, 0, 95);
+            time_ = ui::text(content_, "", 0, 166, 466, &toolbox_misans_98);
+            auto* duration = ui::panel(content_,85,296,296,60,round_ui::card,30);
+            detail_ = ui::text(duration, "", 0, 0, 290, &toolbox_misans_20);
+            lv_obj_center(detail_);
         }
         controls_ = ui::panel(content_, 0, 0, 466, 466);
         lv_obj_set_style_bg_opa(controls_, LV_OPA_TRANSP, 0);
-        auto *back = button(controls_, "", 63, 82, 46, 46, ExtensionAction::Back);
-        ui::icon(back, &toolbox_icon_back_28, 9, 9, ui::accent);
         if (kind_ == Extension::Level) {
-            auto *back = button(controls_, "", 106, 361, 58, 46, ExtensionAction::Back);
-            ui::icon(back, &toolbox_icon_back_28, 15, 9, ui::accent);
-            button(controls_, "设置", 180, 361, 106, 46, ExtensionAction::Settings);
-            button(controls_, "声音", 296, 361, 70, 46, ExtensionAction::Sound);
-            lv_obj_add_flag(lv_obj_get_child(controls_, 0), LV_OBJ_FLAG_HIDDEN);
-        } else if (kind_ == Extension::Focus) {
-            primary_ = button(controls_, "开始", 143, 350, 180, 48, ExtensionAction::Primary, 0, true);
-            button(controls_, "设置", 163, 405, 140, 42, ExtensionAction::Settings);
-        } else if (kind_ == Extension::Timers) {
-            button(controls_, "重置", 94, 350, 130, 48, ExtensionAction::Secondary);
-            primary_ = button(controls_, "开始", 240, 350, 130, 48, ExtensionAction::Primary, 0, true);
+            bind_action(round_ui::back_button(controls_), ExtensionAction::Back, 0);
+            button(controls_, "设置", 176,357,114,52,ExtensionAction::Settings);
+            auto* sound = round_ui::circle(controls_, &toolbox_icon_sound_28, true);
+            bind_action(sound, ExtensionAction::Sound, 0);
+            primary_ = lv_obj_get_child(sound, 1);
+        } else {
+            round_ui::edge_style(button(controls_, "重置", 0,398,228,68, ExtensionAction::Secondary),false);
+            primary_ = button(controls_, "开始", 238,398,228,68, ExtensionAction::Primary);
+            round_ui::edge_style(primary_,true);
         }
         lv_obj_add_flag(controls_, LV_OBJ_FLAG_HIDDEN);
         return;
@@ -247,44 +354,40 @@ void ExtensionView::build() {
     if (state_.page == ExtensionPage::Daily || state_.page == ExtensionPage::Hourly) {
         forecast_page();
     } else if (state_.page == ExtensionPage::Presets) {
-        const int presets[] = {1, 3, 5, 10, 15, 30};
-        for (int i = 0; i < 6; ++i)
-            button(content_, (std::to_string(presets[i]) + " 分钟").c_str(), 69 + i % 2 * 171, 144 + i / 2 * 72, 157,
-                   60, ExtensionAction::Preset, presets[i]);
-        button(content_, "常用时长", 69, 372, 157, 48, ExtensionAction::Preset, 0);
-        button(content_, "自定义", 240, 372, 157, 48, ExtensionAction::Custom, 0, true);
+        const int presets[] = {1,3,5,10,15,30};
+        constexpr uint32_t colors[] = {0x83c2ff,0xcda2ff,0x52dfc9,0xffc16e,0xf5a9d0,0x77deea};
+        const int widths[] = {192,218,182};
+        for (int i=0; i<6; ++i) {
+            const int width = widths[i/2];
+            auto* b = button(content_, (std::to_string(presets[i])+" 分钟").c_str(),
+                             i%2 ? 238 : 228-width,97+i/2*100,width,90,ExtensionAction::Preset,presets[i]);
+            auto* text = lv_obj_get_child(b,0);
+            lv_obj_set_style_text_font(text, &toolbox_misans_26, 0);
+            lv_obj_set_style_text_color(text, lv_color_hex(colors[i]), 0);
+        }
+        round_ui::edge_style(button(content_,"常用时长",0,398,228,68,ExtensionAction::Preset,0),false);
+        round_ui::edge_style(button(content_,"自定义",238,398,228,68,ExtensionAction::Custom),true);
     } else if (state_.page == ExtensionPage::Custom) {
-        const char* units[] = {"时", "分", "秒"};
-        for (int i = 0; i < 3; ++i) {
-            const int x = 77 + 108 * i;
-            ui::text(content_, units[i], x, 149, 96, &toolbox_misans_20, 0x98a4b7);
-            button(content_, "+", x, 186, 96, 40, ExtensionAction::Plus, i);
-            values_.push_back(ui::text(content_, "00", x, 247, 96, &toolbox_misans_36));
-            button(content_, "−", x, 306, 96, 40, ExtensionAction::Minus, i);
-        }
-        button(content_, "保存常用", 94, 365, 130, 48, ExtensionAction::Save);
-        button(content_, "使用", 240, 365, 130, 48, ExtensionAction::Confirm, 0, true);
+        time_picker();
     } else if (state_.page == ExtensionPage::Settings) {
-        const char *focus[] = {"专注", "短休息", "长休息", "完成统计"};
-        const char *level[] = {"提示音", "容差", "相对零点", "校准"};
-        for (int i = 0; i < 4; ++i) {
-            auto *b = button(content_, "", 69, 144 + i * 64, 328, 58, ExtensionAction::Edit, i);
-            auto *name = ui::text(b, kind_ == Extension::Focus ? focus[i] : level[i], 19, 14, 170, &toolbox_misans_23);
-            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, 0);
-            values_.push_back(ui::text(b, "", 190, 17, 120, &toolbox_misans_20, ui::accent));
-        }
-        if (kind_ == Extension::Focus) {
-            button(content_, "−", 151, 405, 72, 42, ExtensionAction::Minus);
-            button(content_, "+", 243, 405, 72, 42, ExtensionAction::Plus);
+        auto* list = round_ui::list(content_);
+        const char* names[] = {"提示音", "容差", "相对零点", "相对置零", "PIN", "翻转校准"};
+        constexpr int actions[] = {0,1,2,4,5,3};
+        const lv_image_dsc_t* icons[] = {&toolbox_icon_sound_28,&toolbox_icon_level_28,&toolbox_icon_timer_28,
+            &toolbox_icon_level_28,&toolbox_icon_level_28,&toolbox_icon_settings_28};
+        for(int i=0;i<6;++i) {
+            auto* r = round_ui::row(list,i,names[i],nullptr,icons[i],i%2 ? round_ui::purple : round_ui::blue);
+            bind_action(r,ExtensionAction::Edit,actions[i]);
+            values_.push_back(round_ui::value(r,"",104));
         }
     } else if (state_.page == ExtensionPage::Calibration) {
         ui::text(content_, "屏幕朝上，保持静止", 0, 161, 466, &toolbox_misans_23);
         ui::text(content_, "180°", 0, 226, 466, &toolbox_misans_36, ui::accent);
-        message_ = ui::text(content_, "采集第一次后原地旋转", 60, 294, 346, &toolbox_misans_20, 0x98a4b7);
+        message_ = ui::text(content_, "采集第一次后原地旋转", 60, 294, 346, &toolbox_misans_20, round_ui::muted);
         button(content_, "采集", 143, 358, 180, 61, ExtensionAction::Calibrate, 0, true);
     } else if (state_.page == ExtensionPage::City) {
         input_ = lv_textarea_create(content_);
-        lv_obj_set_pos(input_, 69, 144);
+        lv_obj_set_pos(input_, 69, 101);
         lv_obj_set_size(input_, 328, 48);
         lv_obj_set_style_text_font(input_, &toolbox_misans_20, 0);
         lv_textarea_set_one_line(input_, true);
@@ -293,8 +396,8 @@ void ExtensionView::build() {
         keyboard_ = lv_keyboard_create(content_);
         auto *keyboard = keyboard_;
         lv_obj_set_align(keyboard, LV_ALIGN_TOP_LEFT);
-        lv_obj_set_pos(keyboard, 45, 300);
-        lv_obj_set_size(keyboard, 376, 132);
+        lv_obj_set_pos(keyboard, 71, 238);
+        lv_obj_set_size(keyboard, 324, 149);
         lv_obj_set_style_text_font(keyboard, &toolbox_misans_18, 0);
         lv_keyboard_set_textarea(keyboard, input_);
         static const char *const keys[] = {"1", "2", "3", "4", "5", "6", "7",  "8",  "9",     "0",  "\n",
@@ -330,14 +433,14 @@ void ExtensionView::build() {
                 }
             },
             LV_EVENT_VALUE_CHANGED, this);
-        lv_obj_set_style_bg_color(input_, lv_color_hex(0x202631), 0);
-        lv_obj_set_style_text_color(input_, lv_color_hex(0xf3f6fc), 0);
+        lv_obj_set_style_bg_color(input_, lv_color_hex(round_ui::button), 0);
+        lv_obj_set_style_text_color(input_, lv_color_hex(round_ui::ink), 0);
         lv_obj_set_style_border_width(input_, 0, 0);
         lv_obj_set_style_radius(input_, 24, 0);
         lv_obj_set_style_bg_opa(keyboard, 0, 0);
-        lv_obj_set_style_bg_color(keyboard, lv_color_hex(0x202631), LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(keyboard, lv_color_hex(round_ui::button), LV_PART_ITEMS);
         lv_obj_set_style_bg_opa(keyboard, 255, LV_PART_ITEMS);
-        lv_obj_set_style_text_color(keyboard, lv_color_hex(0xf3f6fc), LV_PART_ITEMS);
+        lv_obj_set_style_text_color(keyboard, lv_color_hex(round_ui::ink), LV_PART_ITEMS);
         lv_obj_set_style_radius(keyboard, 8, LV_PART_ITEMS);
         lv_obj_add_event_cb(
             input_,
@@ -348,27 +451,17 @@ void ExtensionView::build() {
                     lv_obj_add_flag(self->results_, LV_OBJ_FLAG_HIDDEN);
             },
             LV_EVENT_FOCUSED, this);
-        button(content_, "自动定位", 69, 250, 145, 42, ExtensionAction::Search, -1);
-        button(content_, "搜索", 257, 250, 140, 42, ExtensionAction::Search, 0, true);
-        message_ = ui::text(content_, "", 69, 203, 328, &toolbox_misans_20, ui::accent);
+        button(content_, "自动定位", 69, 187, 145, 42, ExtensionAction::Search, -1);
+        button(content_, "搜索", 257, 187, 140, 42, ExtensionAction::Search, 0, true);
+        message_ = ui::text(content_, "", 69, 152, 328, &toolbox_misans_20, ui::accent);
     } else if (state_.page == ExtensionPage::Details) {
-        auto *list = ui::scroll_panel(content_, 70, 140, 326, 243, 0x152536, 20);
-        detail_ = ui::text(list, "", 9, 12, 308, &toolbox_misans_20);
-        lv_obj_set_style_text_line_space(detail_, 7, 0);
-        ui::cache_scroll_rows(list);
-    } else if (state_.page == ExtensionPage::Stats) {
-        message_ = ui::text(content_, "", 65, 145, 336, &toolbox_misans_23, ui::accent);
-        detail_ = ui::text(content_, "", 65, 194, 336, &toolbox_misans_20);
-        lv_obj_set_style_text_line_space(detail_, 14, 0);
+        detail_ = round_ui::list(content_);
     }
 }
 
 void ExtensionView::forecast_page() {
     const auto data = state_.weather.forecast;
     const bool hourly = state_.page == ExtensionPage::Hourly;
-    lv_obj_set_style_bg_color(content_, lv_color_hex(0x172c47), 0);
-    lv_obj_set_style_bg_grad_color(content_, lv_color_hex(0x0b192b), 0);
-    lv_obj_set_style_bg_grad_dir(content_, LV_GRAD_DIR_VER, 0);
     if (!data || (hourly ? data->hours.empty() : data->days.empty())) {
         ui::text(content_, "暂无预报", 80, 218, 306, &toolbox_misans_26);
         return;
@@ -380,19 +473,18 @@ void ExtensionView::forecast_page() {
             low = std::min(low, atof(day.low.c_str()));
             high = std::max(high, atof(day.high.c_str()));
         }
-        int row = 0;
+        auto* list = round_ui::list(content_);
+        int row = 0, index = -1;
         for (const auto &day : data->days) {
+            ++index;
             if (day.low.empty() || day.high.empty()) continue;
-            const int y = 131 + row++ * 38;
-            const auto *font = &toolbox_misans_20;
-            ui::text(content_, day.week.c_str(), 67, y, 68, font);
-            auto *condition = ui::text(content_, day.day_condition.c_str(), 139, y, 90, font);
-            lv_label_set_long_mode(condition, LV_LABEL_LONG_MODE_DOTS);
-            lv_obj_set_height(condition, font->line_height);
-            ui::text(content_, (day.low + "°").c_str(), 224, y, 58, font);
-            ui::text(content_, (day.high + "°").c_str(), 335, y, 65, font);
-            const double scale = 57. / std::max(1., high - low);
-            auto *track = ui::panel(content_, 282, y + 12, 57, 6, 0x2b4055, 3);
+            auto* item = round_ui::row(list, row++, day.week.c_str(), day.day_condition.c_str());
+            bind_action(item, ExtensionAction::Day, index);
+            auto* range = round_ui::value(item, (day.low + "°  /  " + day.high + "°").c_str());
+            lv_obj_align(range, LV_ALIGN_RIGHT_MID, -27, -10);
+            const double scale = 104. / std::max(1., high - low);
+            auto* track = ui::panel(item, 0, 0, 106, 6, 0x484848, 3);
+            lv_obj_align(track, LV_ALIGN_RIGHT_MID, -27, 16);
             ui::panel(track, int((atof(day.low.c_str()) - low) * scale), 0,
                       std::max(2, int((atof(day.high.c_str()) - atof(day.low.c_str())) * scale)), 6, ui::accent, 3);
         }
@@ -412,21 +504,35 @@ void ExtensionView::forecast_page() {
             precip += atof(h.precip.c_str());
         }
     }
+    auto* chart = ui::panel(content_, 38, 96, 390, 74, round_ui::card, 37);
+    auto* list = round_ui::list(content_, 180, 72);
     hourly_points_.clear();
     for (size_t i = 0; i < hours.size(); ++i) {
-        const int x = hours.size() == 1 ? 150 : 300 * i / (hours.size() - 1);
-        const int y = 94 - int(84 * (atof(hours[i].temperature.c_str()) - low) / std::max(1., high - low));
+        const auto& hour = hours[i];
+        const int x = hours.size() == 1 ? 160 : 320 * i / (hours.size() - 1);
+        const int y = 60 - int(46 * (atof(hour.temperature.c_str()) - low) / std::max(1., high - low));
         hourly_points_.push_back({static_cast<lv_value_precise_t>(x), static_cast<lv_value_precise_t>(y)});
-        if (!i || i == hours.size() - 1 || (hours.size() >= 5 && i == hours.size()/2)) {
-            ui::text(content_, hours[i].time.substr(11, 5).c_str(), 44+x, 285, 78, &toolbox_misans_20);
-            ui::text(content_, (hours[i].temperature+"°").c_str(), 44+x, 135+y, 78, &toolbox_misans_20);
-        }
+        ui::panel(chart, 32+x, y-3, 6, 6, round_ui::blue, 3);
+        auto name = hour.time.size() >= 16 ? hour.time.substr(11, 5) : hour.time;
+        if (!hour.condition.empty()) name += " · " + hour.condition;
+        const auto rain = !hour.pop.empty() ? "降水概率 " + hour.pop + "%" :
+                          !hour.precip.empty() ? "降水 " + hour.precip + " mm" : "";
+        auto* item = round_ui::row(list, i, name.c_str(), rain.empty() ? nullptr : rain.c_str(),
+                                   &toolbox_icon_clock_28, round_ui::blue);
+        lv_obj_remove_flag(item, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_width(lv_obj_get_child(item, 0), 180);
+        auto* temp = round_ui::value(item, (hour.temperature+"°").c_str(), 75);
+        lv_obj_set_style_text_font(temp, &toolbox_misans_26, 0);
+        lv_obj_set_style_text_color(temp, lv_color_hex(round_ui::ink), 0);
+        lv_obj_set_height(temp, toolbox_misans_26.line_height);
     }
-    auto *line = lv_line_create(content_);
-    lv_obj_set_pos(line, 83, 169);
-    lv_line_set_points(line, hourly_points_.data(), hourly_points_.size());
-    lv_obj_set_style_line_width(line, 4, 0);
-    lv_obj_set_style_line_color(line, lv_color_hex(ui::accent), 0);
+    if (hours.size() > 1) {
+        auto* line = lv_line_create(chart);
+        lv_obj_set_pos(line, 35, 0);
+        lv_line_set_points(line, hourly_points_.data(), hourly_points_.size());
+        lv_obj_set_style_line_width(line, 3, 0);
+        lv_obj_set_style_line_color(line, lv_color_hex(round_ui::blue), 0);
+    }
     char rain[48];
     if (has_precip || pop >= 0) {
         std::string caption;
@@ -435,7 +541,7 @@ void ExtensionView::forecast_page() {
             snprintf(rain, sizeof(rain), "  降水 %.1f mm", precip);
             caption += rain;
         }
-        ui::text(content_, caption.c_str(), 63, 344, 340, &toolbox_misans_20);
+        ui::text(content_, caption.c_str(), 95, 397, 276, &toolbox_misans_16, round_ui::muted);
     }
 }
 
@@ -449,15 +555,12 @@ void ExtensionView::confirmation() {
     dialog_ = ui::panel(root_, 0, 0, 466, 466);
     lv_obj_set_style_bg_opa(dialog_, 165, 0);
     lv_obj_add_flag(dialog_, LV_OBJ_FLAG_CLICKABLE);
-    auto *card = ui::panel(dialog_, 31, 132, 404, 202, 0x2b2b2b, 58);
-    lv_obj_set_style_border_color(card, lv_color_hex(0x6a6a6a), 0);
-    lv_obj_set_style_border_width(card, 3, 0);
-    ui::text(card, kind_ == Extension::Counter ? "确定重置计数？" : "退出专注？", 0, 23, 398, &toolbox_misans_26);
-    if (kind_ == Extension::Focus)
-        ui::text(card, "再次按 KEYA 退出专注", 0, 68, 398, &toolbox_misans_20);
-    button(card, "取消", kind_ == Extension::Counter ? 38 : 128, 122, 148, 63, ExtensionAction::Cancel);
-    if (kind_ == Extension::Counter)
-        button(card, "确定重置", 218, 122, 148, 63, ExtensionAction::Confirm, 0, true);
+    lv_obj_set_style_bg_opa(dialog_, LV_OPA_COVER,0);
+    ui::text(dialog_, "重置计数", 100,42,266,&toolbox_misans_26);
+    auto* card = ui::panel(dialog_, 12,166,442,128,round_ui::card,64);
+    lv_obj_center(ui::text(card, "确定重置计数？", 0,0,360,&toolbox_misans_26));
+    round_ui::edge_style(button(dialog_,"取消",0,398,228,68,ExtensionAction::Cancel),false);
+    round_ui::edge_style(button(dialog_,"确定重置",238,398,228,68,ExtensionAction::Confirm),true);
 }
 
 void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
@@ -472,6 +575,8 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
         }
         return;
     }
+    const bool settings_changed = state.sound != state_.sound || state.pin != state_.pin ||
+                                  state.tolerance != state_.tolerance;
     const bool refresh_level = !built_ || state.page != state_.page || state.pin != state_.pin || state.valid != state_.valid;
     const bool level_changed = kind_ == Extension::Level && (refresh_level ||
         level_on_target(state) != level_on_target(state_));
@@ -516,26 +621,28 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
     }
     if (state.page == ExtensionPage::Main) {
         if (kind_ == Extension::Counter) {
-            if (ui::set_text(time_, std::to_string(state.count).c_str()))
-                lv_obj_align(time_, LV_ALIGN_CENTER, 0, 0);
+            ui::set_text_fmt(time_, "%d", int(state.count));
             const auto *font = state.count < 100000      ? &toolbox_misans_98
                                : state.count < 100000000 ? &toolbox_misans_65
                                                          : &toolbox_misans_36;
             if (lv_obj_get_style_text_font(time_, LV_PART_MAIN) != font)
                 lv_obj_set_style_text_font(time_, font, 0);
-        } else if (kind_ == Extension::Timers || kind_ == Extension::Focus) {
+        } else if (kind_ == Extension::Timers) {
             label(time_, state.time);
-            label(detail_, state.detail);
+            const auto* digits = state.time.size() > 5 ? &toolbox_misans_65 : &toolbox_misans_98;
+            if (lv_obj_get_style_text_font(time_, LV_PART_MAIN) != digits) lv_obj_set_style_text_font(time_,digits,0);
+            label(detail_, "设定时长  " + state.detail);
             const auto progress = std::clamp(static_cast<int>(state.progress * 1000), 0, 1000);
             if (lv_arc_get_value(ring_) != progress) lv_arc_set_value(ring_, progress);
             const char *action = state.timer == Countdown::State::Running  ? "暂停"
                                  : state.timer == Countdown::State::Paused ? "继续"
                                  : state.timer == Countdown::State::Done   ? "再来一次"
                                                                            : "开始";
-            if (kind_ == Extension::Focus)
-                action = state.timer == Countdown::State::Running ? "退出专注" : state.rest ? "开始休息" : "开始";
             label(lv_obj_get_child(primary_, 0), action);
         } else if (kind_ == Extension::Level) {
+            const auto tone = lv_color_hex(state.sound ? round_ui::teal : round_ui::muted);
+            if (!lv_color_eq(lv_obj_get_style_image_recolor(primary_, LV_PART_MAIN), tone))
+                lv_obj_set_style_image_recolor(primary_,tone,0);
             label(time_, state.valid ? number(level_display_[0] / 100.) + "°" : "--.--°");
             label(message_, state.frozen ? "HOLD" : state.pin ? "PIN " + number(state.target) + "°" : "PINPOINT");
             auto signed_angle = [](double value) {
@@ -552,7 +659,9 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
             label(time_, state.day == 0
                              ? (day.temperature.empty() ? "--°" : day.temperature + "°")
                              : (day.low.empty() || day.high.empty() ? "--°" : day.low + "~" + day.high + "°"));
-            const auto *font = state.day == 0 ? &toolbox_misans_65 : &toolbox_misans_36;
+            const auto *font = state.day == 0 ? (day.temperature.size() > 2 ? &toolbox_misans_65 : &toolbox_misans_98)
+                                              : &toolbox_misans_36;
+            lv_obj_set_y(time_, 188 - font->line_height / 2);
             if (lv_obj_get_style_text_font(time_, LV_PART_MAIN) != font)
                 lv_obj_set_style_text_font(time_, font, 0);
             label(values_[0], state.weather.busy ? state.weather.message : day.condition +
@@ -574,23 +683,15 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
                 lv_anim_start(&a);
             }
         }
-    } else if (state.page == ExtensionPage::Custom) {
-        for (int i = 0; i < 3; ++i) {
-            char value[8];
-            snprintf(value, sizeof(value), "%02d", state.values[i]);
-            label(values_[i], value);
-        }
     } else if (state.page == ExtensionPage::Settings) {
-        if (kind_ == Extension::Focus) {
-            for (int i = 0; i < 3; ++i)
-                label(values_[i], std::to_string(state.values[i]) + " 分钟" + (state.edit == i ? " ‹" : ""));
-            label(values_[3], "查看 ›");
-        } else {
-            label(values_[0], state.sound ? "开启" : "关闭");
-            label(values_[1], number(state.tolerance) + "°");
-            label(values_[2], "清除");
-            label(values_[3], "进入 ›");
-        }
+        label(values_[0], state.sound ? "开启" : "关闭");
+        label(values_[1], number(state.tolerance) + "°");
+        label(values_[2], "清除");
+        label(values_[3], "设置");
+        label(values_[4], state.pin ? "退出" : "锁定");
+        label(values_[5], "进入");
+        if (settings_changed)
+            lv_obj_send_event(lv_obj_get_parent(lv_obj_get_parent(values_[0])), LV_EVENT_REFRESH, nullptr);
     } else if (state.page == ExtensionPage::Calibration)
         label(message_, state.message);
     else if (state.page == ExtensionPage::City) {
@@ -605,21 +706,31 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
                 lv_obj_remove_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);
-                results_ = ui::menu_list(content_, 300, 120);
+                results_ = round_ui::list(content_, 238);
+                lv_obj_set_height(results_, 160);
                 auto *list = results_;
                 for (size_t i = 0; i < state.weather.cities.size(); ++i) {
-                    auto* city = ui::menu_row(list, state.weather.cities[i].name.c_str(), 0, i * ui::menu_pitch).object;
+                    auto* city = round_ui::row(list, i, state.weather.cities[i].name.c_str(), nullptr,
+                                               &toolbox_icon_weather_28, round_ui::blue, true);
                     bind_action(city, ExtensionAction::City, i);
                 }
-                ui::cache_scroll_rows(list);
             }
         }
     } else if (state.page == ExtensionPage::Details &&
                (weather_changed || forecast_changed || weather_message_changed)) {
         const auto &day = state.weather.day(state.day);
-        std::string lines;
+        const int offset = lv_obj_get_scroll_y(detail_);
+        lv_obj_clean(detail_);
+        int count = 0;
         auto add = [&](const char* key, const std::string& value, const char* unit = "") {
-            if (!value.empty()) lines += std::string(key) + " " + value + unit + "\n";
+            if (value.empty()) return;
+            const auto text = value + unit;
+            auto* row = round_ui::row(detail_, count++, key);
+            lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            auto* out = round_ui::value(row, text.c_str(), 210);
+            lv_point_t size{};
+            lv_text_get_size(&size, text.c_str(), &toolbox_misans_20, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            if (size.x > 210) lv_label_set_long_mode(out, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
         };
         add("天气", day.condition);
         add("夜间", day.night_condition);
@@ -628,25 +739,24 @@ void ExtensionView::update(const ExtensionViewState &state, uint32_t now) {
         add("风向", day.direction);
         add("风力", day.power);
         add("风速", day.wind, " km/h");
+        add("降水概率", day.probability, "%");
         add("降水", day.precipitation, " mm");
         add("能见度", day.visibility, " km");
         add("气压", day.pressure, " hPa");
         add("紫外线", day.uv);
         add("云量", day.cloud, "%");
         add("AQI", day.aqi);
-        add("", day.category);
-        add("", day.pollutants);
+        add("等级", day.category);
+        add("污染物", day.pollutants);
         add("预警", day.warning);
         add("日出", day.sunrise);
         add("日落", day.sunset);
         add("更新", day.updated);
-        if (ui::set_text(detail_, (lines.empty() ? state.weather.message : lines).c_str()))
-            lv_obj_send_event(lv_obj_get_parent(detail_), LV_EVENT_REFRESH, nullptr);
-    } else if (state.page == ExtensionPage::Stats) {
-        label(message_, "已完成专注");
-        label(detail_, std::to_string(state.completed) + " 次");
+        if (!count) add("天气", state.weather.message.empty() ? "暂无预报" : state.weather.message);
+        lv_obj_update_layout(detail_);
+        lv_obj_scroll_to_y(detail_, offset, LV_ANIM_OFF);
+
     }
-    if (sky_ && weather_changed) lv_obj_invalidate(sky_);
     if (drawing_ && (level_changed || (kind_ == Extension::Weather && weather_changed))) {
         frame_at_ = now;
         lv_obj_invalidate(drawing_);
@@ -730,79 +840,38 @@ void ExtensionView::draw(lv_event_t *event) {
     const int code = day.code;
     const bool clear = code == 100 || code == 150, partly = code == 101 || code == 102 || code == 103 || code == 151 || code == 153;
     const bool snow = code >= 400 && code < 500, wet = code >= 300 && code < 400, fog = code >= 500 && code < 520;
-    // A four-pixel repeating Bayer pattern distributes RGB565 quantization
-    // error without a full-screen buffer or animated noise.
-    static uint16_t pixels[466 * 4];
-    static lv_image_dsc_t sky_image = {};
-    static uint32_t previous_top = UINT32_MAX;
-    const uint32_t top = day.night ? 0x070f26 : clear || partly ? 0x145b92 : 0x273d52;
-    const uint32_t bottom = day.night ? 0x152943 : clear || partly ? 0x558eae : 0x111b29;
-    if (lv_event_get_target(event) == self->sky_) {
-        if (previous_top != top) {
-            const int bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-            for (int y = 0; y < 466; ++y) {
-                for (int x = 0; x < 4; ++x) {
-                    unsigned pixel = 0;
-                    for (int channel = 0; channel < 3; ++channel) {
-                        const int shift = 16 - channel * 8;
-                        const int start = (top >> shift) & 255;
-                        const int end = (bottom >> shift) & 255;
-                        const float value = start + (end - start) * y / 465.0f;
-                        const int levels = channel == 1 ? 63 : 31;
-                        const int quantized = std::clamp(static_cast<int>(value * levels / 255.0f +
-                            (bayer[y % 4][x] + .5f) / 16.0f), 0, levels);
-                        pixel = (pixel << (channel == 1 ? 6 : 5)) | quantized;
-                    }
-                    pixels[y * 4 + x] = pixel;
-                }
-            }
-            sky_image.header.magic = LV_IMAGE_HEADER_MAGIC;
-            sky_image.header.cf = LV_COLOR_FORMAT_RGB565;
-            sky_image.header.w = 4;
-            sky_image.header.h = 466;
-            sky_image.header.stride = 8;
-            sky_image.data_size = sizeof(pixels);
-            sky_image.data = reinterpret_cast<const uint8_t*>(pixels);
-            previous_top = top;
-            lv_image_cache_drop(&sky_image);
-        }
-        lv_draw_image_dsc_t sky;
-        lv_draw_image_dsc_init(&sky);
-        sky.src = &sky_image;
-        sky.tile = true;
-        lv_draw_image(layer, &sky, &area);
-        if (clear || partly) {
-            for (int r = 110; r >= 28; r -= 10)
-                rect(247 - r, 121 - r, r * 2, r * 2, day.night ? 0xdce9ff : 0xffe9ad, r, 8);
-            rect(219, 93, 56, 56, day.night ? 0xe3edff : 0xfff2c2, 28);
-        }
-        return;
-    }
     if (day.night)
-        for (int i = 0; i < 24; ++i)
-            rect((i * 137) % 466, (i * 83) % 112, 2, 2, 0xdce8ff, 1, 100 + 50 * sin(t + i));
-    if (!clear)
-        for (int i = 0; i < (fog ? 7 : 5); ++i) {
-            const int x = static_cast<int>(i * 143 + t * (4 + i)) % 760 - 150, y = 18 + i * (fog ? 7 : 11);
-            rect(x, y, 200, 44, 0xafc2d6, 22, 30);
-            rect(x + 22, y - 16, 114, 52, 0xafc2d6, 26, 20);
+        for (int i = 0; i < 14; ++i)
+            rect((i * 137) % 166, (i * 83) % 100, 3, 3, 0xdce8ff, 2, 120 + 70 * sin(t + i));
+    if (clear || partly) {
+        int x = clear ? 83 : 60, y = clear ? 71 : 55;
+        if (!day.night) for (int i = 0; i < 8; ++i) {
+            double a = i * 3.14159265 / 4;
+            line(x + 44*cos(a), y + 44*sin(a), x + 54*cos(a), y + 54*sin(a), round_ui::amber, 6);
         }
-    if (wet || snow)
-        for (int i = 0; i < 48; ++i) {
-            const int speed = 65 + i % 9 * 17;
-            const bool flake = snow || (code == 313 && i % 2 == 0);
-            const int y = static_cast<int>(i * 83.17 + t * (flake ? speed * .22 : speed * 1.5)) % 160 - 24;
-            const int x = (static_cast<int>(i * 137.51 + (flake ? sin(t * .7 + i) * 13 : -t * 20)) % 466 + 466) % 466;
-            if (flake || code == 304)
-                rect(x, y, 3 + i % 3, 3 + i % 3, 0xe6f2ff, 3, 160);
-            else
-                line(x, y, x - 4, y + (code == 309 ? 8 : 20), 0x8eacc3, code >= 307 ? 2 : 1);
-        }
+        rect(x-35, y-35, 70, 70, day.night ? 0xdce8ff : round_ui::amber, 35);
+        if (day.night) rect(x-13, y-41, 55, 55, 0, 28);
+    }
+    if (!clear) {
+        const int x = 18 + 7*sin(t*.65), y = wet || snow || fog ? 41 : 62;
+        rect(x+28,y-23,76,76,0xc7e2ff,38);
+        rect(x,y+5,56,56,0xc7e2ff,28);
+        rect(x+75,y+1,60,60,0xc7e2ff,30);
+        rect(x+26,y+15,80,46,0xc7e2ff,0);
+        if (fog) for (int i = 0; i < 3; ++i)
+            rect(30 + 9*sin(t+i), 109+i*12, 107, 5, 0xbcbcbc, 3);
+    }
+    if (wet || snow) for (int i = 0; i < 8; ++i) {
+        const bool flake = snow || (code == 313 && i % 2 == 0) || code == 304;
+        const int y = 103 + int(i*17 + t*(flake ? 25 : 64)) % 33;
+        const int x = 34 + i*15 + (flake ? 3*sin(t+i) : 0);
+        if (flake) rect(x, y, 5, 5, 0xe6f2ff, 3, 210);
+        else line(x, y, x-3, y+8, round_ui::blue, code >= 307 ? 4 : 2);
+    }
     if ((code == 302 || code == 303 || code == 304) && fmod(t, 9) < .15) {
-        rect(0, 0, 466, 466, 0xbdcfff, 0, 50);
-        line(343, 48, 320, 91, 0xdce8ff, 2);
-        line(320, 91, 341, 88, 0xdce8ff, 2);
-        line(341, 88, 313, 134, 0xdce8ff, 2);
+        line(93, 75, 76, 99, 0xffc16e, 6);
+        line(76, 99, 94, 99, 0xffc16e, 6);
+        line(94, 99, 76, 127, 0xffc16e, 6);
     }
 }
 } // namespace toolbox

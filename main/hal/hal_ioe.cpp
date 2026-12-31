@@ -109,7 +109,9 @@ void Hal::ioe_speaker_enable(bool enable)
 {
     if (_ioe) _ioe->digitalWrite(PY32_SPK_PA_PIN, enable);
     gpio_set_level(SPK_PA_PIN, enable);
-    if (enable) delay(10);
+    // The AW8737A typically takes 40 ms to start after SHDN goes high.
+    // Give it time to settle before writing short feedback sounds.
+    if (enable) delay(50);
 }
 
 /* -------------------------------------------------------------------------- */

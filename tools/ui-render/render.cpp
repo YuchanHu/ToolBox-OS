@@ -4,6 +4,7 @@
 #include <system/ble.h>
 #include <system/app_icons.h>
 #include <system/stopwatch_ui.h>
+#include <system/round_ui.h>
 #include <apps/app_launcher/view/view.h>
 #include <apps/app_stopwatch/app_stopwatch.h>
 #include <apps/app_camera/app_camera.h>
@@ -31,11 +32,14 @@ Runtime& runtime() { static Runtime instance; return instance; }
 bool Runtime::post(Command command)
 {
     if (command.type == CommandType::Wifi) hardware.network.enabled = command.value;
+    if (command.type == CommandType::Ble) set_ble_enabled(command.value != 0);
     if (command.type == CommandType::Provision) hardware.network.configMode = command.value;
     if (command.type == CommandType::Face) preview_analog = command.value;
     return true;
 }
-bool ble_enabled() { return false; }
+bool preview_lighting_ble=false;
+bool ble_enabled() { return preview_lighting_ble; }
+esp_err_t set_ble_enabled(bool on) {preview_lighting_ble=on;return ESP_OK;}
 esp_err_t ble_error() { return ESP_OK; }
 }
 namespace toolbox::camera {
@@ -69,6 +73,7 @@ std::vector<uint32_t> framebuffer(468 * 466);
 std::vector<uint16_t> draw_buffer(468 * 466), second_draw_buffer(468 * 466);
 bool full_render = false;
 bool lighting_render = false;
+bool list_render = false;
 unsigned flushed_pixels = 0;
 std::filesystem::path capture_dir;
 toolbox::TouchHistory input_history;
@@ -82,11 +87,29 @@ void advance(unsigned milliseconds)
         count += step;
     }
 }
+// Render the actual LVGL pages with repeatable pointer samples and a virtual 60 Hz clock.
+void record_motion(const char* name, int frames, std::function<void(int)> input,
+                   std::function<void()> update = {})
+{
+    std::ofstream stream(capture_dir / (std::string(name) + ".bgra"), std::ios::binary);
+    for (int i = 0; i < frames; ++i) {
+        input(i);
+        advance((i+1)*1000/60 - i*1000/60);
+        if (update) update();
+        lv_anim_refr_now();
+        lv_refr_now(nullptr);
+        stream.write(reinterpret_cast<char*>(framebuffer.data()), framebuffer.size()*4);
+    }
+    if (!stream) throw std::runtime_error(name);
+}
+
 void require_glyphs(lv_obj_t* root);
 void screenshot(const char* name)
 {
     const std::string_view scene(name);
-    if (scene.substr(0, 8) == "sony-v4-" || scene.substr(0, 9) == "lighting-")
+    if (scene.substr(0, 8) == "sony-v4-" || scene.substr(0, 9) == "lighting-" ||
+        scene.substr(0, 7) == "timers-" || scene.substr(0, 8) == "counter-" || scene.substr(0, 6) == "level-" ||
+        scene.substr(0, 8) == "weather-" || scene.substr(0, 9) == "stopwatch")
         require_glyphs(lv_obj_get_child(lv_screen_active(), -1));
     lv_refr_now(nullptr);
     std::ofstream output(capture_dir / (std::string(name) + ".bgra"), std::ios::binary);
@@ -164,7 +187,7 @@ void menu_clearance()
     lv_area_t back_area, content_area;
     lv_obj_get_coords(back, &back_area);
     lv_obj_get_coords(content, &content_area);
-    require(content_area.y1 >= back_area.y2 + 16, "Menu overlaps back button");
+    require(content_area.y1 >= back_area.y2 + 11, "Menu needs a 10px gap below the header");
 }
 lv_obj_t* find_text(lv_obj_t* root, const char* value)
 {
@@ -180,6 +203,13 @@ void require_menu_row(lv_obj_t* root, const char* caption)
     require(label != nullptr, caption);
     auto* row = lv_obj_get_parent(label);
     lv_obj_update_layout(row);
+    if (lv_obj_get_width(lv_obj_get_parent(row)) == 466) {
+        require(lv_obj_get_width(row) >= 296 && lv_obj_get_width(row) <= 446 &&
+                lv_obj_get_height(row) == toolbox::round_ui::height &&
+                lv_color_eq(lv_obj_get_style_bg_color(row, LV_PART_MAIN), lv_color_hex(toolbox::round_ui::card)) &&
+                lv_obj_get_style_text_font(label, LV_PART_MAIN) == &toolbox_misans_semibold_23, caption);
+        return;
+    }
     require(lv_obj_get_width(row) == toolbox::ui::menu_width && lv_obj_get_height(row) == toolbox::ui::menu_height &&
             lv_color_eq(lv_obj_get_style_bg_color(row, LV_PART_MAIN), lv_color_hex(toolbox::ui::menu_color)) &&
             lv_obj_get_style_text_font(label, LV_PART_MAIN) == &toolbox_misans_23, caption);
@@ -244,6 +274,7 @@ void check_scroll_cache()
             "Pressed cached rows must still draw their active state");
     lv_obj_clean(viewport);
     panel(viewport, 0, 0, 328, 464, 0x181d25, 18);
+    advance(40);
     const auto tick = lv_tick_get();
     input_history.push({true, 233, 340, tick});
     input_history.push({true, 233, 270, tick + 12});
@@ -344,6 +375,7 @@ void check_drawer(int count)
             scroll = child;
     }
     require(scroll && lv_obj_get_child_count(scroll) == 6, "Drawer must have five reusable cards and one scroll bound");
+    const auto before_rebases = hardware.tone_count;
     const int start = lv_obj_get_scroll_x(scroll);
     lv_obj_scroll_to_x(scroll, start - 466, LV_ANIM_OFF);
     lv_obj_update_layout(scroll);
@@ -358,6 +390,7 @@ void check_drawer(int count)
         require(lv_obj_get_child_count(scroll) == 6, "Card recycling must keep the object count bounded");
     }
     int clicked = -1;
+    require(hardware.tone_count == before_rebases, "Programmatic drawer rebase stays silent");
     view.onAppClicked = [&](int id) { clicked = id; };
     const uint32_t at = lv_tick_get();
     input_history.push({true, 233, 232, at});
@@ -367,6 +400,7 @@ void check_drawer(int count)
     require(clicked == first_id + 79 % count, "Reused card must open the selected app");
 
     const int before_swipe = lv_obj_get_scroll_x(scroll);
+    const auto before_swipe_sound = hardware.tone_count;
     for (int step = 0; step <= 8; ++step) {
         input_history.push({true, static_cast<int16_t>(380 - 36 * step), 232, lv_tick_get()});
         if (step <= 1) lv_indev_read(hardware.lvTouchpad);
@@ -380,6 +414,7 @@ void check_drawer(int count)
     view.update();
     require(lv_obj_get_scroll_x(scroll) % 466 == 0 && find_text(view.root(), "drawer app 0"),
         "A horizontal swipe must settle on the next centered app");
+    require(hardware.tone_count == before_swipe_sound + 1, "A settled swipe plays one drawer sound");
 
     lv_refr_now(nullptr);
     const int centered = lv_obj_get_scroll_x(scroll);
@@ -394,6 +429,26 @@ void check_drawer(int count)
         lv_refr_now(nullptr);
         require(incremental == framebuffer, "Partial drawer redraw must preserve card edges and indicators");
     }
+    auto arrow = [&](int x) {
+        const auto tick = lv_tick_get();
+        input_history.push({true, static_cast<int16_t>(x), 233, tick});
+        advance(35);
+        input_history.push({false, static_cast<int16_t>(x), 233, lv_tick_get()});
+        advance(430);
+        view.update();
+    };
+    const auto before_arrows = hardware.tone_count;
+    arrow(431);
+    arrow(31);
+    require(hardware.tone_count == before_arrows + 2, "Each arrow plays one drawer sound");
+    hardware.button_config.sfxEnabled = false;
+    arrow(431);
+    hardware.button_config.sfxEnabled = true;
+    const auto volume = hardware.speaker_volume;
+    hardware.speaker_volume = 0;
+    arrow(31);
+    hardware.speaker_volume = volume;
+    require(hardware.tone_count == before_arrows + 2, "Drawer honours mute and the sound effects setting");
 }
 
 void check_battery_monitor()
@@ -500,9 +555,9 @@ int render_all()
     screenshot("boot");
     toolbox::shell_init();
     view::LauncherView drawer;
-    const char* names[] = {"秒表", "设置", "相机遥控", "计数器", "倒计时", "番茄钟", "水平仪", "天气"};
+    const char* names[] = {"秒表", "设置", "相机遥控", "计数器", "倒计时", "灯光控制", "水平仪", "天气"};
     const lv_image_dsc_t* icons[] = {&toolbox_app_stopwatch, &toolbox_app_settings, &toolbox_app_camera,
-        &toolbox_app_counter, &toolbox_app_timers, &toolbox_app_focus, &toolbox_app_level, &toolbox_app_weather};
+        &toolbox_app_counter, &toolbox_app_timers, &toolbox_app_lighting, &toolbox_app_level, &toolbox_app_weather};
     std::vector<mooncake::AppProps_t> apps(std::size(names));
     for (size_t i = 0; i < apps.size(); ++i) {
         apps[i].appID = static_cast<int>(i);
@@ -703,6 +758,17 @@ int render_all()
     swipe(233, 20, 100); advance(220);
     swipe(233, 60, 140); advance(220); screenshot("control");
     const auto control_frame = framebuffer;
+    auto* control_center = lv_obj_get_child(overlay, 1);
+    require(find_text(control_center, "Wi-Fi") && !find_text(control_center, "BLE"),
+            "Control center must offer Wi-Fi only as its radio toggle");
+    const bool wifi_before = hardware.isWifiEnabled();
+    toolbox::set_ble_enabled(true);
+    click_text("Wi-Fi");
+    require(hardware.isWifiEnabled() != wifi_before && toolbox::ble_enabled(),
+            "Toggling Wi-Fi must keep BLE running");
+    click_text("Wi-Fi");
+    require(hardware.isWifiEnabled() == wifi_before && toolbox::ble_enabled(),
+            "Restoring Wi-Fi must keep BLE running");
     swipe(233, 380, 280); advance(220);
     require(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN), "Control upward swipe must close directly");
     advance(1600);
@@ -724,7 +790,6 @@ int render_all()
         }
     };
     auto* clock_card = lv_obj_get_child(overlay, 0);
-    auto* control_center = lv_obj_get_child(overlay, 1);
     lv_refr_now(display);
     toolbox::shell_touch(true, 233, 20);
     advance(100);
@@ -742,11 +807,15 @@ int render_all()
     require(!lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN) && framebuffer == clock_frame,
             "A dragged pull must settle on the same time card as a swipe");
     drag(233, 30, 100, 7, 40);
+    require(!lv_obj_has_flag(clock_card, LV_OBJ_FLAG_HIDDEN),
+            "The second pull must cover the clock progressively");
     toolbox::shell_touch(false, 233, 100);
     settle();
     require(lv_obj_has_flag(control_center, LV_OBJ_FLAG_HIDDEN) && !lv_obj_has_flag(clock_card, LV_OBJ_FLAG_HIDDEN) &&
             framebuffer == clock_frame, "An abandoned second pull must leave the time card showing");
     drag(233, 30, 210, 9, 10);
+    require(!lv_obj_has_flag(lv_obj_get_child(overlay, 2), LV_OBJ_FLAG_HIDDEN),
+            "The idle clock card must prepare a cached control-center slide");
     flushed_pixels = 0;
     toolbox::shell_touch(true, 233, 226);
     lv_refr_now(display);
@@ -764,12 +833,96 @@ int render_all()
     require(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN), "Dragging the control center up must close it");
     advance(1600);
     require(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN), "Clock must stay hidden after a dragged dismissal");
+    if (list_render) {
+        record_motion("pull-motion", 165, [](int i) {
+            auto stroke = [i](int start, int count, int from, int to) {
+                if (i < start || i > start + count) return;
+                toolbox::shell_touch(i < start + count, 233, from + (to - from) * (i - start) / count);
+            };
+            stroke(10, 17, 20, 130);
+            stroke(52, 30, 22, 410);
+            stroke(116, 22, 412, 62);
+        });
+        require(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN), "Both sheets must close after motion capture");
+    }
     toolbox::shell_open_settings(); menu_clearance(); screenshot("settings");
     auto* settings_page = lv_obj_get_child(lv_layer_top(), 0);
     auto* settings_list = lv_obj_get_child(settings_page, 2);
     require_menu_row(settings_page, "Wi-Fi");
+    require(lv_obj_get_y(settings_list) == 97 && lv_obj_get_scroll_bottom(settings_list) == 500,
+            "Three 90px pills and two gaps should fit in the prototype viewport");
+    auto arc_intensity = [](int y) {
+        const int x = 234 + int(std::sqrt(231*231 - (y-233)*(y-233)));
+        return framebuffer[y*468+x] & 255;
+    };
+    require(arc_intensity(110) > 150 && arc_intensity(233) < 80 && arc_intensity(375) > 30,
+            "The top of the arc should be bright with a dim track below it");
+    advance(600);
+    if (list_render) {
+        record_motion("bounce-motion", 150, [](int i) {
+            auto swipe = [i](int start, int frames, int from, int to) {
+                if (i < start || i > start + frames) return;
+                input_history.push({i < start + frames, 233, int16_t(from + (to-from)*(i-start)/frames), lv_tick_get()});
+            };
+            swipe(8, 15, 170, 350);
+            swipe(51, 10, 350, 120);
+            swipe(102, 10, 120, 350);
+        });
+        advance(800);
+        require(lv_obj_get_scroll_y(settings_list) == 0, "Reversing the list must restore the first row");
+        record_motion("list-motion", 150, [&](int i) {
+            if (i == 15 || i == 36) toolbox::shell_scroll_settings(1);
+            if (i == 56) lv_obj_scroll_to_y(settings_list, 500, LV_ANIM_ON);
+            if (i == 103) lv_obj_scroll_to_y(settings_list, 0, LV_ANIM_ON);
+        });
+        require(lv_obj_get_scroll_y(settings_list) == 0, "List preview must loop cleanly");
+    }
+    toolbox::shell_scroll_settings(1);
+    advance(65);
+    require(lv_obj_get_scroll_y(settings_list) > 0 && lv_obj_get_scroll_y(settings_list) < 100,
+            "Key navigation should animate one row");
+    toolbox::shell_scroll_settings(1);
+    advance(500);
+    require(lv_obj_get_scroll_y(settings_list) == 200, "Rapid taps should accumulate");
+    toolbox::shell_scroll_settings(-1);
+    advance(350);
+    require(lv_obj_get_scroll_y(settings_list) == 100, "Previous key should reverse direction");
+    lv_obj_scroll_to_y(settings_list, 250, LV_ANIM_OFF);
+    screenshot("settings-mid");
+    require(arc_intensity(110) < 80 && arc_intensity(233) > 150 && arc_intensity(375) < 80,
+            "The arc thumb should follow a fractional scroll");
+    const auto cached_mid = framebuffer;
+    lv_point_t edge_tap{27, 191};
+    auto* sound_row = lv_obj_get_child(settings_list, 3);
+    require(lv_indev_search_obj(settings_page, &edge_tap) == sound_row &&
+            lv_obj_get_width(sound_row) == toolbox::round_ui::row_width(192),
+            "A tap interrupting motion must hit the visible chord");
+    lv_obj_send_event(settings_list, LV_EVENT_REFRESH, nullptr);
+    lv_obj_invalidate(settings_list);
+    lv_refr_now(nullptr);
+    require(cached_mid == framebuffer, "Cached pills must match live rendering during scroll");
+    lv_obj_scroll_to_y(settings_list, 0, LV_ANIM_OFF);
+    lv_obj_update_layout(settings_list);
     lv_obj_scroll_to_y(settings_list, lv_obj_get_scroll_bottom(settings_list), LV_ANIM_OFF);
     screenshot("settings-more");
+    require(arc_intensity(110) < 80 && arc_intensity(375) > 150, "Thumb must reach the bottom");
+    click_text("表盘样式");
+    require(arc_intensity(233) == 0, "Short lists should have no scroll bar");
+    auto* short_list = lv_obj_get_child(settings_page, 2);
+    const int short_top = lv_obj_get_y(lv_obj_get_child(short_list, 0));
+    input_history.push({true, 233, 195, lv_tick_get()});
+    advance(35);
+    input_history.push({true, 233, 275, lv_tick_get()});
+    advance(45);
+    require(lv_obj_get_scroll_y(short_list) < 0, "A short list should stretch during a downward drag");
+    input_history.push({false, 233, 275, lv_tick_get()});
+    advance(900);
+    require(lv_obj_get_scroll_y(short_list) == 0 && lv_obj_get_y(lv_obj_get_child(short_list, 0)) == short_top,
+            "A short list must return to its centered layout");
+    lv_obj_send_event(lv_obj_get_child(settings_page, 1), LV_EVENT_CLICKED, nullptr);
+    advance(60);
+    settings_list = lv_obj_get_child(settings_page, 2);
+    require(lv_obj_get_scroll_y(settings_list) == 500, "Back should preserve the visible settings");
     lv_obj_scroll_to_y(settings_list, 0, LV_ANIM_OFF);
     captured_at = lv_tick_get();
     input_history.push({true, 233, 180, captured_at});
@@ -778,8 +931,33 @@ int render_all()
     input_history.push({true, 233, 120, captured_at + 24});
     input_history.push({false, 233, 120, captured_at + 28});
     advance(150);
-    require(lv_obj_is_valid(settings_list) && find_text(settings_page, "Bluetooth") &&
+    require(lv_obj_is_valid(settings_list) && find_text(settings_page, "蓝牙") &&
             lv_obj_get_scroll_y(settings_list) > 0, "Buffered fast list swipe must scroll without clicking Wi-Fi");
+    advance(1050);
+    require(lv_obj_get_scroll_y(settings_list) <= 500 && lv_obj_get_scroll_y(settings_list) % 100 == 0,
+            "A fling must settle on a row without empty trailing space");
+    for (int end : {0, 500}) {
+        const int sign = end == 0 ? 1 : -1;
+        lv_obj_scroll_to_y(settings_list, end, LV_ANIM_OFF);
+        advance(70);
+        auto feed = [&](bool down, int y, int delay) {
+            input_history.push({down, 233, int16_t(y), lv_tick_get()});
+            advance(delay);
+        };
+        feed(true, 220, 25);
+        feed(true, 220 + sign * 40, 25);
+        feed(true, 220 + sign * 110, 80);
+        const int stretch = sign * (end - lv_obj_get_scroll_y(settings_list));
+        require(stretch >= 32 && stretch <= 39, "Both edges must use the lighting drag resistance");
+        check_live_handoff();
+        feed(false, 220 + sign * 110, 110);
+        const int returning = sign * (end - lv_obj_get_scroll_y(settings_list));
+        require(returning > 0 && returning < stretch, "Release must spring back without jumping");
+        advance(155);
+        require(sign * (end - lv_obj_get_scroll_y(settings_list)) < 0, "Rebound must cross the resting edge");
+        advance(550);
+        require(lv_obj_get_scroll_y(settings_list) == end, "Rebound must settle exactly at the boundary");
+    }
     toolbox::shell_close_settings();
     toolbox::shell_open_settings(); advance(40);
     captured_at = lv_tick_get();
@@ -790,7 +968,7 @@ int render_all()
     input_history.cancel(captured_at + 316);
     input_history.push({false, 233, 180, captured_at + 320});
     advance(400);
-    require(find_text(settings_page, "Bluetooth") != nullptr, "Canceled input must not click a menu row");
+    require(find_text(settings_page, "蓝牙") != nullptr, "Canceled input must not click a menu row");
     captured_at = lv_tick_get();
     input_history.push({true, 233, 180, captured_at});
     input_history.push({false, 233, 180, captured_at + 40});
@@ -800,6 +978,25 @@ int render_all()
     click_text("重新配网"); advance(1100); screenshot("ap");
     hardware.network.configMode = false; advance(1100);
     toolbox::shell_close_settings();
+    toolbox::shell_open_settings(); click_text("蓝牙"); advance(1100);
+    require(find_text(settings_page, "BLE 已开启"), "Settings must show active BLE");
+    screenshot("ble");
+    auto* ble_label = find_text(settings_page, "BLE");
+    require(ble_label != nullptr, "Settings must retain the BLE row");
+    auto* ble_switch = lv_obj_get_child_by_type(lv_obj_get_parent(ble_label), 0, &lv_switch_class);
+    require(ble_switch && lv_obj_has_state(ble_switch, LV_STATE_CHECKED), "Settings must retain the BLE switch");
+    lv_obj_remove_state(ble_switch, LV_STATE_CHECKED);
+    lv_obj_send_event(ble_switch, LV_EVENT_VALUE_CHANGED, nullptr);
+    advance(1100);
+    require(!toolbox::ble_enabled() && find_text(settings_page, "BLE 已关闭"), "Settings must disable BLE");
+    toolbox::shell_close_settings();
+    for (auto pair : {std::make_pair("屏幕", "display"), {"声音","sound"}, {"手机配置","phone"},
+                      {"自动返回 / 关机","power"}, {"系统信息","info"}}) {
+        toolbox::shell_open_settings();
+        click_text(pair.first);
+        screenshot(pair.second);
+        toolbox::shell_close_settings();
+    }
     toolbox::shell_open_settings(); click_text("表盘样式"); menu_clearance(); screenshot("faces");
     click_text("指针表盘"); advance(40);
     toolbox::shell_close_settings();
@@ -838,7 +1035,18 @@ int render_all()
     toolbox::shell_detach();
     {
         toolbox::StopwatchPage stopwatch([](){}, [](){}, [](){});
-        stopwatch.update(0, model::Stopwatch::State_t::Stopped, {}); screenshot("stopwatch");
+        lv_refr_now(display);
+        const auto initial = framebuffer;
+        stopwatch.update(0, model::Stopwatch::State_t::Stopped, {});
+        lv_obj_invalidate(lv_screen_active());
+        lv_refr_now(display);
+        require(initial == framebuffer, "Stopwatch must show its final stopped layout on the first frame");
+        screenshot("stopwatch");
+        stopwatch.update(158540, model::Stopwatch::State_t::Paused, {51420,103180,154320});
+        screenshot("stopwatch-paused");
+        stopwatch.update(3601000, model::Stopwatch::State_t::Running, {});
+        require_glyphs(lv_obj_get_child(lv_screen_active(), -1));
+        screenshot("stopwatch-hours");
     }
     {
         auto* battery = toolbox::ui::battery(lv_screen_active());
@@ -862,7 +1070,7 @@ int render_all()
         poll(true, false, 40); poll(false, false, 100);
         require(find_text(lv_screen_active(), "记录 1") != nullptr, "A must record lap while running");
         auto* records = find_text(lv_screen_active(), "记录 1");
-        lv_obj_send_event(lv_obj_get_parent(records), LV_EVENT_CLICKED, nullptr);
+        lv_obj_send_event(records, LV_EVENT_CLICKED, nullptr);
         app.baseUpdate();
         require(find_text(lv_screen_active(), "第1圈") != nullptr, "Recorded laps must be visible");
         require_menu_row(lv_screen_active(), "第1圈");
@@ -873,6 +1081,8 @@ int render_all()
         require(lv_indev_search_obj(lv_screen_active(), &button_center) != background_button,
                 "Touches on the lap overlay must not hit the stopwatch buttons underneath");
         screenshot("stopwatch-records");
+        require(lv_obj_get_y(lv_obj_get_parent(find_text(lv_screen_active(), "第1圈"))) == 100,
+                "One lap should be centered in the list");
         poll(false, true, 40); poll(false, false, 100);
         require(find_text(lv_screen_active(), "复位") != nullptr, "B must pause stopwatch");
         poll(false, true, 40); poll(false, false, 100);
@@ -921,7 +1131,11 @@ int render_all()
             return (bounds.y1 + bounds.y2) / 2;
         };
         screenshot("sony-v4-connect");
-        camera_click("反馈设置"); screenshot("sony-v4-feedback");
+        input_history.push({true, 326, 60, lv_tick_get()});
+        input_history.push({false, 326, 60, lv_tick_get()+30});
+        poll(false, false, 90);
+        require(find_text(lv_screen_active(), "反馈设置"), "Header gear must open feedback settings");
+        screenshot("sony-v4-feedback");
         camera_click("操作音效");
         require(find_text(lv_screen_active(), "关闭"), "Feedback switch must update");
         keyA();
@@ -1455,7 +1669,7 @@ int render_all()
             screenshot("sony-v4-stage6-latest-movie");
             swipe(265, 210, -80, 0);
             require(sony::preview::mediaWindow[0] == list->front().key, "Swiping left returns to the newer item");
-            tap_at(375, 104);
+            tap_at(326, 60);
             require(find_text(lv_screen_active(), "1 / 3") && sony::preview::mediaWindow[3] == (*list)[3].key,
                     "Gallery requests exactly four visible items");
             require(!find_text(lv_screen_active(), "<") && !find_text(lv_screen_active(), ">"),
@@ -1480,7 +1694,7 @@ int render_all()
                     sony::preview::mediaWindow[3] == (*list)[7].key, "A long swipe advances only one page and loads it after settling");
             keyB();
             require(find_text(lv_screen_active(), "DSC00005.JPG"), "Gallery KEYB opens the selected item");
-            tap_at(375, 104); swipe(145, 166, 0, 85); tap_at(140, 180);
+            tap_at(326, 60); swipe(145, 166, 0, 85); tap_at(140, 180);
             require(sony::preview::mediaWindow[0] == list->front().key, "A downward swipe and tile tap return to the selected photo");
             keyB();
             require(find_text(lv_screen_active(), "DSC00001.ARW") &&
@@ -1673,7 +1887,7 @@ int render_all()
                 auto* child = lv_obj_get_child(camera_screen, i);
                 if (!lv_obj_has_flag(child, LV_OBJ_FLAG_CLICKABLE) || !lv_obj_get_child_count(child)) continue;
                 auto* icon = lv_obj_get_child(child, -1);
-                if (lv_obj_check_type(icon, &lv_image_class) && lv_image_get_src(icon) == &toolbox_camera_back)
+                if (lv_obj_check_type(icon, &lv_image_class) && lv_image_get_src(icon) == &toolbox_icon_back_28)
                     return child;
             }
             throw std::runtime_error("Camera page must have a back button");
@@ -1691,18 +1905,24 @@ int render_all()
             lv_obj_send_event(back_button, LV_EVENT_CLICKED, nullptr);
             poll(false, false, 80);
         };
-        check_ring(0x697b95, 8);
+        check_ring(0x418cf5, 8);
         require(find_text(camera_screen, "10:09") && find_text(camera_screen, "82%"),
                 "Camera header must show system time and development-board battery");
+        lv_area_t back_bounds{}, clock_bounds{};
+        lv_obj_get_coords(back_button, &back_bounds);
+        lv_obj_get_coords(find_text(camera_screen, "10:09"), &clock_bounds);
+        require(lv_obj_get_x(back_button) == 116 && lv_obj_get_y(back_button) == 33 &&
+                lv_obj_get_width(back_button) == 54 && clock_bounds.x1 > back_bounds.x2,
+                "The common back control must leave the BLE clock clear");
         poll(false, true, 40); poll(false, false, 80);
         check_ring(0x3c965e, 8);
         require(toolbox::camera::commands == before, "KEYB must enter movie mode without starting a recording");
         back();
-        check_ring(0x697b95, 8);
+        check_ring(0x418cf5, 8);
         click_mode("拍照遥控");
         screenshot("camera-photo");
         require_glyphs(camera_screen);
-        check_ring(0x697b95, 8);
+        check_ring(0x418cf5, 8);
         bool design_icon_visible = false;
         for (uint32_t i = 0; i < lv_obj_get_child_count(camera_screen); ++i) {
             auto* child = lv_obj_get_child(camera_screen, i);
@@ -1839,6 +2059,7 @@ int main(int argc, char** argv)
 {
     full_render = argc > 1 && std::string_view(argv[1]) == "full";
     lighting_render = argc > 1 && std::string_view(argv[1]) == "lighting";
+    list_render = argc > 1 && std::string_view(argv[1]) == "lists";
     capture_dir = std::filesystem::absolute(argv[0]).parent_path() / "images";
     try {
         return render_all();

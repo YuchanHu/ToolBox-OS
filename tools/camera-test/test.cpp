@@ -70,7 +70,9 @@ int main()
     require(sony::advertisement(prefix, 4) && !sony::advertisement(prefix, 3), "Advertisement length validation");
     bool recording = false; const uint8_t invalid[] = {2, 0xd5, 0x7f};
     require(!sony::recording_notification(invalid, 3, recording), "Unknown notification must not become stopped");
+    require(!stack_enabled, "Camera test must begin with BLE off");
     ready();
+    require(stack_enabled, "Camera remote must start BLE on demand");
     trigger(Mode::Photo); trigger(Mode::Movie);
     for (int step = 0; step < 4; ++step) { tick(); require(fake::writes.back()[1] == sony::photo_sequence[step], "Photo must press and release both half/full shutter in order"); write_ack(); fake::milliseconds += 120; }
     require(!status().busy && !status().recording_known && fake::writes.size() == 4, "Photo must finish once and reject concurrent trigger");

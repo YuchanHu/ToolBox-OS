@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "round_ui.h"
 #include <src/core/lv_obj_draw_private.h>
 #include <src/core/lv_obj_event_private.h>
 #include <src/misc/lv_area_private.h>
@@ -491,8 +492,7 @@ lv_obj_t* icon_button(lv_obj_t* parent, const lv_image_dsc_t* source, int x, int
 
 void heading(lv_obj_t* parent, const char* value, lv_event_cb_t back)
 {
-    text(parent, value, 110, 47, 246, &toolbox_misans_26);
-    icon_button(parent, &toolbox_icon_back_28, 63, 82, 46, 46, back);
+    round_ui::heading(parent, value, back);
 }
 
 lv_obj_t* boot(lv_obj_t* parent)

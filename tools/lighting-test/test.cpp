@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "bridge.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -40,8 +41,10 @@ void verify(std::string name, const Frames &f) {
 }
 void verify(std::string name, const MeshFrames &f) {
     const auto family = name.substr(0, name.find('_'));
-    const auto opcode = family == "sidus" ? 0x26u : family == "godox" ? 0xf01102u
-                        : family == "lumin" ? 0xc086aeu : 0xca5d00u;
+    const auto opcode = family == "sidus"   ? 0x26u
+                        : family == "godox" ? 0xf01102u
+                        : family == "lumin" ? 0xc086aeu
+                                            : 0xca5d00u;
     if (std::any_of(f.begin(), f.end(), [=](const auto &frame) { return frame.opcode != opcode; })) {
         printf("FAIL %s: unexpected mesh opcode\n", name.c_str());
         ++failed;
@@ -51,6 +54,70 @@ void verify(std::string name, const MeshFrames &f) {
     for (auto &x : f)
         b.push_back(x.payload);
     verify(name, b);
+}
+void check_v25() {
+    auto check = [](bool ok, const char *what) {
+        if (ok) {
+            ++passed;
+            printf("PASS %s\n", what);
+        } else {
+            ++failed;
+            printf("FAIL %s\n", what);
+        }
+    };
+    State s;
+    s.brightness = 370;
+    s.kelvin = 4300;
+    auto b = weeylite_frame(2, 3, s, 42);
+    check(hex(b) == "0215ef14002b250000000000000002fe2a25000a006ec5", "weeylite_address");
+    check(weeylite_frame(0, 0, s, 1).empty() && weeylite_frame(20, 5, s, 2).empty(), "weeylite_bounds");
+    auto f = direct_control(Brand::Neewer, s, nullptr, {});
+    check(f.size() == 2 && hex(f[0]) == "78810101fb" && hex(f[1]) == "7882012520", "neewer_split");
+    auto g = direct_control(Brand::Gvm, s, nullptr, {3200, 5600, 0, 0, true, true, true});
+    check(g.size() == 4 && g[2][7] == 3 && g[2][9] == 43 && g[3][9] == 37, "gvm_cct");
+    auto sd = direct_control(Brand::Sidande, s, nullptr, {});
+    check(sd.size() == 4 && hex(sd[3]) == "03cc100000df", "sidande_nor");
+    auto sr = smallrig_control(s, nullptr);
+    check(sr.size() == 2 && sr[0].opcode == 0x24 && hex(sr[0].payload) == "4202fefe00" &&
+              hex(sr[1].payload) == "3404cb10cc2532",
+          "smallrig_lq");
+    Report r;
+    Bytes lumin{10, 18, 0, 0, 0, 0, 0, 1, 1, 114, 1, 0, 204, 16, 0, 0, 0};
+    unsigned total = 0;
+    for (auto x : lumin)
+        total += x;
+    lumin[15] = total & 255;
+    lumin[16] = total >> 8;
+    check(mesh_report(Brand::Lumin, 0xc1ae86, lumin.data(), lumin.size(), r) && r.value.kelvin == 4300 &&
+              r.value.brightness == 370 && r.fields == (LevelField | PowerField | KelvinField),
+          "130BNA_state");
+    lumin[15] ^= 1;
+    check(!mesh_report(Brand::Lumin, 0xc1ae86, lumin.data(), lumin.size(), r), "130BNA_bad_sum");
+    Bytes nan{6, 2, 1, 1, 0, 37, 0, 1};
+    check(mesh_report(Brand::NanliteMesh, 0xc11111, nan.data(), 8, r, 6) && r.fields == LevelField &&
+              r.value.brightness == 370 && !mesh_report(Brand::NanliteMesh, 0xc11111, nan.data(), 8, r, 5),
+          "nanlite_short_seq");
+    s.mode = Mode::Rgb;
+    s.rgb = {65, 142, 255};
+    auto ray = sidus_control(find_product(Brand::Sidus, "400H5")->caps, s).back().payload;
+    check(ray[9] == 0x84, "PT2c_RGB");
+    ray[9] = 4;
+    ray[0] -= 128;
+    check(mesh_report(Brand::Sidus, 0x26, ray.data(), ray.size(), r) && r.value.brightness == 370 &&
+              (r.fields & RgbField) && r.value.rgb == s.rgb,
+          "sidus_read_rgb");
+    r = {};
+    Bytes zy{1, 0, 1, 0, 1, 16, 3, 128, 0, 0, 0, 20, 66};
+    check(zhiyun_report(zy.data(), zy.size(), 0x8003, r) && r.fields == LevelField &&
+              r.value.brightness == 370 && !zhiyun_report(zy.data(), zy.size(), 0x8004, r) &&
+              !zhiyun_report(zy.data(), zy.size() - 1, 0x8003, r),
+          "vega_read");
+    std::array<uint8_t, 512> levels{};
+    levels[511] = 255;
+    auto art = bridge::artnet(0x2345, 2, levels);
+    check(art.size() == 530 && art[9] == 0x50 && art[14] == 0x45 && art[15] == 0x23 && art[16] == 2 &&
+              !art[17] && !art[18] && art.back() == 255,
+          "art_dmx_512");
 }
 int main() {
     State on;
@@ -130,6 +197,7 @@ int main() {
         puts("FAIL vector coverage");
         ++failed;
     }
+    check_v25();
     printf("%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

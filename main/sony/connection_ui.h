@@ -101,20 +101,21 @@ private:
     void settleWheel(int offset);
     void stopWheelAnimation();
     lv_obj_t* label(const char* value, int x, int y, int w, int h, const lv_font_t* font,
-                    uint32_t color = 0xf3f6fc, bool wrap = false, lv_obj_t* parent = nullptr);
+                    uint32_t color = 0xffffff, bool wrap = false, lv_obj_t* parent = nullptr);
     lv_obj_t* button(const char* value, int x, int y, int w, int h, int command,
                      uint32_t background, const lv_font_t* font, int radius = 24,
-                     uint32_t color = 0xf3f6fc, lv_obj_t* parent = nullptr);
-    lv_obj_t* cornerButton(int x, int command, lv_obj_t* parent = nullptr, int parentY = 0);
+                     uint32_t color = 0xffffff, lv_obj_t* parent = nullptr);
+    lv_obj_t* cornerButton(int x, int command);
     lv_obj_t* menu(lv_obj_t* list, const char* caption, int y, int command, const char* value = nullptr);
     void tile(const char* name, const lv_image_dsc_t* glyph, int y, int h, int command);
     void bind_command(lv_obj_t* object, int command);
     void bottom(const char* name, int command);
     void title(const char* name, bool back = false);
     void drawKeyboard();
-    static constexpr int cornerSize = 48, cornerTop = 84, cornerLeft = 58, cornerRight = 466 - cornerLeft - cornerSize;
+    static constexpr int cornerSize = 54, cornerTop = 33, cornerLeft = 116, cornerRight = 466 - cornerLeft - cornerSize;
     static constexpr int confirmLeft = 82, confirmRight = 240, confirmTop = 348, confirmWidth = 144, confirmHeight = 57;
     lv_obj_t* root_;
+    lv_obj_t* mediaGrid_ = nullptr;
     lv_obj_t* input_ = nullptr;
     lv_obj_t* keyboardHint_ = nullptr;
     std::atomic_int pending_{None};

@@ -1,0 +1,22 @@
+ToolBox OS V2.5 · native LVGL / offline tests
+lighting_protocol_check
+PASS sidus_read_rgb
+PASS vega_read
+PASS art_dmx_512
+66 passed, 0 failed
+camera_backend_check
+Passed production Sony GATT state machine: authentication, subscription, photo sequence, early/late recording feedback, busy rejection, timeout, reconnect and close
+sony_protocol_check
+Sony PTP/IP simulation passed
+sony_connection_check
+Sony provisioning: multi-tap, timeout, modes, printable ASCII, form decoding and bounds passed
+render
+Passed five-app production UI rendering, hidden controls, monotonic timer, two-axis/PIN, counter persistence and physical key workflows
+Passed lighting V2.5 migration, identity, queue, groups, touch, KEY A/B and LVGL pages
+Passed camera UI and real KEYA/KEYB paths, buffered flick/list swipe/tap/cancel, DMA area/stride/RGB565 staging, unlock snapshot lifecycle, LVGL render, inertia, menu clearance, battery fill, overlay timing and real stopwatch button-path checks
+render full
+Passed five-app production UI rendering, hidden controls, monotonic timer, two-axis/PIN, counter persistence and physical key workflows
+Passed lighting V2.5 migration, identity, queue, groups, touch, KEY A/B and LVGL pages
+Passed camera UI and real KEYA/KEYB paths, buffered flick/list swipe/tap/cancel, DMA area/stride/RGB565 staging, unlock snapshot lifecycle, LVGL render, inertia, menu clearance, battery fill, overlay timing and real stopwatch button-path checks
+render lighting
+Passed lighting V2.5 migration, identity, queue, groups, touch, KEY A/B and LVGL pages

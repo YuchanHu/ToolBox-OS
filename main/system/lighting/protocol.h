@@ -7,8 +7,29 @@
 
 namespace toolbox::lighting {
 // Transport independent command encoding. No radio, LVGL, or Android code here.
-enum class Brand : uint8_t { Inkee, Yongnuo, Sidus, Lyd, Godox, Lumin, Jinbei, Xsj, Nanlite, Ulanzi, Zhiyun };
-enum class Mode : uint8_t { Cct, Hsi, Fx };
+enum class Brand : uint8_t {
+    Inkee,
+    Yongnuo,
+    Sidus,
+    Lyd,
+    Godox,
+    Lumin,
+    Jinbei,
+    Xsj,
+    Nanlite,
+    Ulanzi,
+    Zhiyun,
+    Weeylite,
+    Http,
+    ArtNet,
+    Neewer,
+    Gvm,
+    Sidande,
+    SmallRig,
+    NanliteMesh,
+    Unbound // Local reservation, never a transport.
+};
+enum class Mode : uint8_t { Cct, Hsi, Fx, Rgb };
 enum class YnVariant : uint8_t { Modern, Decimal, ModernRgb, Legacy, LegacyRgb, Classic360 };
 struct Capability {
     uint16_t min_kelvin = 2700;
@@ -31,6 +52,21 @@ struct State {
     Mode mode = Mode::Cct;
     uint8_t effect = 0; // model-specific wire effect ID, zero = none
     uint8_t speed = 50;
+    std::array<uint8_t, 3> rgb{255, 255, 255};
+};
+enum Field : uint8_t {
+    PowerField = 1,
+    LevelField = 2,
+    KelvinField = 4,
+    ColorField = 8,
+    RgbField = 16,
+    TintField = 32,
+    FxField = 64
+};
+struct Report {
+    State value{};
+    uint8_t fields = 0;
+    uint32_t at = 0;
 };
 using Bytes = std::vector<uint8_t>;
 using Frames = std::vector<Bytes>;
@@ -64,10 +100,15 @@ MeshFrames lumin_control(const Capability &caps, const State &state, const State
 MeshFrames jinbei_control(const Capability &caps, const State &state, const State *previous = nullptr);
 Frames ulanzi_control(const Capability &caps, const State &state, const State *previous = nullptr);
 Bytes ulanzi_query();
+Bytes weeylite_frame(int channel, int group, const State &, uint8_t serial);
+Frames direct_control(Brand, const State &, const State *, const Capability &);
+MeshFrames smallrig_control(const State &, const State *);
+bool mesh_report(Brand, uint32_t opcode, const uint8_t *, size_t, Report &, uint8_t sequence = 0);
+Frames zhiyun_read(uint16_t target, uint16_t &seq);
+bool zhiyun_report(const uint8_t *, size_t, uint16_t target, Report &);
 Bytes zhiyun_query_id(uint16_t sequence);
 Bytes zhiyun_query_info(uint16_t sequence);
-Frames zhiyun_control(uint16_t target, uint16_t &sequence, const State &state,
-                      const State *previous = nullptr);
+Frames zhiyun_control(uint16_t target, uint16_t &sequence, const State &state, const State *previous = nullptr);
 struct XsjSession {
     std::array<uint8_t, 6> mac{};
     uint8_t sequence = 0x62;
@@ -93,6 +134,9 @@ struct Product {
 };
 const Product *find_product(Brand brand, std::string_view id_or_name);
 const Product *products(size_t &count);
-struct Effect { uint8_t code; const char* name; };
-std::vector<Effect> effects_for(Brand brand, std::string_view product_id, const Capability& caps);
+struct Effect {
+    uint8_t code;
+    const char *name;
+};
+std::vector<Effect> effects_for(Brand brand, std::string_view product_id, const Capability &caps);
 } // namespace toolbox::lighting

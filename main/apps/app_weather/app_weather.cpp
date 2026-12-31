@@ -44,6 +44,12 @@ bool AppWeather::key_action(AppKey key, int64_t) {
 }
 
 bool AppWeather::act(const ExtensionEvent& event, int64_t) {
+    if (event.action == A::Day && state_.weather.forecast && event.value >= 0 &&
+        event.value < static_cast<int>(state_.weather.forecast->days.size())) {
+        state_.day = event.value;
+        state_.page = P::Main;
+        return true;
+    }
     if (event.action == A::City && !state_.weather.busy) {
         if (state_.page == P::City && event.value >= 0 && event.value < static_cast<int>(state_.weather.cities.size())) {
             weather_->refresh(state_.weather.cities[event.value]);
